@@ -1,0 +1,171 @@
+import AppKit
+import Carbon.HIToolbox
+import InkoverCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var editors: [EditorWindowController] = []
+    private var statusItem: NSStatusItem?
+    private var hotKey: HotKey?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = makeMainMenu()
+        hotKey = HotKey(keyCode: kVK_ANSI_A, modifiers: controlKey | shiftKey | cmdKey) { [weak self] in
+            self?.openClipboard(nil)
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "pencil.and.outline", accessibilityDescription: "Inkover")
+        item.menu = makeStatusMenu()
+        statusItem = item
+    }
+
+    // MARK: 열기
+
+    @objc func openClipboard(_ sender: Any?) {
+        // 이미 연 이미지면 새 창 대신 그 창을 앞으로 가져온다.
+        let count = NSPasteboard.general.changeCount
+        if let editor = editors.first(where: { $0.pasteboardChangeCount == count }) {
+            show(editor)
+        } else {
+            open(pasteboard: .general)
+        }
+    }
+
+    private func open(pasteboard: NSPasteboard) {
+        guard let image = LoadedImage(pasteboard: pasteboard) else {
+            return notify("클립보드에 이미지가 없습니다.", "⌃⇧⌘4 로 화면을 캡처하면 클립보드에 저장됩니다.")
+        }
+        let editor = open(image, title: "클립보드 이미지")
+        if pasteboard.name == .general { editor.pasteboardChangeCount = pasteboard.changeCount }
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { panel.urls.forEach(open(file:)) }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(open(file:)) }
+
+    private func open(file url: URL) {
+        guard let data = try? Data(contentsOf: url), let image = LoadedImage(data: data) else {
+            return notify("이미지를 열 수 없습니다.", url.lastPathComponent)
+        }
+        open(image, title: url.lastPathComponent)
+    }
+
+    @discardableResult
+    private func open(_ image: LoadedImage, title: String) -> EditorWindowController {
+        let editor = EditorWindowController(image: image, title: title)
+        editor.canvas.onOpenPasteboard = { [weak self] in self?.open(pasteboard: $0) }
+        editor.canvas.onCopy = { [weak self, weak editor] in
+            let count = NSPasteboard.general.changeCount
+            self?.editors.forEach { if $0.pasteboardChangeCount == count { $0.pasteboardChangeCount = nil } }
+            editor?.pasteboardChangeCount = count
+        }
+        editor.onClose = { [weak self] closed in
+            guard let self else { return }
+            self.editors.removeAll { $0 === closed }
+            if self.editors.isEmpty { NSApp.setActivationPolicy(.accessory) }
+        }
+        editors.append(editor)
+        show(editor)
+        return editor
+    }
+
+    private func show(_ editor: EditorWindowController) {
+        // 편집 중에는 메뉴 막대와 ⌘Tab 에 나타나게 한다.
+        NSApp.setActivationPolicy(.regular)
+        editor.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func notify(_ message: String, _ detail: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.runModal()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { openClipboard(nil) }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        editors.forEach { $0.canvas.commitText() }
+        guard editors.contains(where: { $0.model.hasUnexportedEdits }) else { return .terminateNow }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "복사하거나 저장하지 않은 주석이 있습니다."
+        alert.informativeText = "종료하면 주석이 사라집니다."
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: "버리고 종료").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    // MARK: 메뉴
+
+    private func makeStatusMenu() -> NSMenu {
+        let menu = NSMenu()
+        let open = menu.addItem(withTitle: "클립보드 이미지 열기", action: #selector(openClipboard(_:)), keyEquivalent: "")
+        if hotKey != nil {
+            open.keyEquivalent = "a"
+            open.keyEquivalentModifierMask = [.control, .shift, .command]
+        } else {
+            menu.addItem(withTitle: "⌃⇧⌘A 는 다른 앱이 쓰고 있습니다", action: nil, keyEquivalent: "")
+        }
+        menu.addItem(withTitle: "파일 열기…", action: #selector(openDocument(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Inkover 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    /// 편집 명령은 대상 없이 보내 응답 체인(글자 입력창 → 캔버스 → 창)이 처리하게 한다.
+    private func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        func submenu(_ title: String, _ items: [NSMenuItem]) {
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+        }
+        func item(_ title: String, _ action: Selector, _ key: String, _ flags: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = flags
+            return item
+        }
+        submenu("Inkover", [
+            item("Inkover 정보", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            item("Inkover 가리기", #selector(NSApplication.hide(_:)), "h"),
+            item("Inkover 종료", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        submenu("파일", [
+            item("열기…", #selector(openDocument(_:)), "o"),
+            item("PNG 로 저장…", #selector(EditorWindowController.saveDocument(_:)), "s"),
+            .separator(),
+            item("닫기", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        submenu("편집", [
+            item("실행 취소", #selector(CanvasView.undo(_:)), "z"),
+            item("다시 실행", #selector(CanvasView.redo(_:)), "z", [.command, .shift]),
+            .separator(),
+            item("오려두기", #selector(NSText.cut(_:)), "x"),
+            item("복사", #selector(NSText.copy(_:)), "c"),
+            item("붙여넣기", #selector(NSText.paste(_:)), "v"),
+            item("전체 선택", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("자르기 되돌리기", #selector(CanvasView.resetCrop(_:)), ""),
+        ])
+        submenu("보기", [
+            item("확대", #selector(CanvasView.zoomIn(_:)), "="),
+            item("축소", #selector(CanvasView.zoomOut(_:)), "-"),
+            item("실제 크기", #selector(CanvasView.actualSize(_:)), "0"),
+        ])
+        return main
+    }
+}

@@ -1,0 +1,120 @@
+import AppKit
+import InkoverCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 이미지가 창보다 작으면 가운데에 둔다.
+private final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
+        var r = super.constrainBoundsRect(proposed)
+        guard let doc = documentView?.frame else { return r }
+        if r.width > doc.width { r.origin.x = (doc.width - r.width) / 2 }
+        if r.height > doc.height { r.origin.y = (doc.height - r.height) / 2 }
+        return r
+    }
+}
+
+final class EditorWindowController: NSWindowController, NSWindowDelegate {
+    static let toolbarHeight: CGFloat = 44
+
+    let model: EditorModel
+    let canvas: CanvasView
+    /// 이 창의 내용과 같은 클립보드의 changeCount
+    var pasteboardChangeCount: Int?
+    var onClose: ((EditorWindowController) -> Void)?
+
+    init(image: LoadedImage, title: String) {
+        model = EditorModel(image: image)
+        canvas = CanvasView(model: model)
+
+        let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
+        let margin: CGFloat = 40
+        let size = NSSize(width: min(max(canvas.frame.width + margin, 900), screen.width * 0.9),
+                          height: min(max(canvas.frame.height + margin + Self.toolbarHeight, 420), screen.height * 0.9))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = title
+        window.contentMinSize = NSSize(width: 860, height: 300)
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        super.init(window: window)
+        window.delegate = self
+
+        let content = NSView(frame: NSRect(origin: .zero, size: size))
+        let toolbar = NSHostingView(rootView: ToolbarView(
+            model: model,
+            choose: { [weak self] in self?.canvas.choose($0) },
+            save: { [weak self] in self?.saveDocument(nil) },
+            copy: { [weak self] in self?.canvas.copy(nil) }))
+        toolbar.sizingOptions = []
+        toolbar.frame = NSRect(x: 0, y: size.height - Self.toolbarHeight, width: size.width, height: Self.toolbarHeight)
+        toolbar.autoresizingMask = [.width, .minYMargin]
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height - Self.toolbarHeight))
+        scroll.autoresizingMask = [.width, .height]
+        scroll.contentView = CenteringClipView()
+        scroll.documentView = canvas
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.allowsMagnification = true
+        scroll.minMagnification = 0.1
+        scroll.maxMagnification = 8
+        scroll.backgroundColor = .underPageBackgroundColor
+        content.addSubview(scroll)
+        content.addSubview(toolbar)
+        window.contentView = content
+
+        let fit = min((scroll.frame.width - 20) / canvas.frame.width, (scroll.frame.height - 20) / canvas.frame.height)
+        if fit < 1 { scroll.magnification = fit }
+        window.center()
+        window.makeFirstResponder(canvas)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    @objc func saveDocument(_ sender: Any?) {
+        canvas.commitText()
+        guard let window, let data = model.exportImage()?.pngData else { return NSSound.beep() }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        panel.nameFieldStringValue = "주석 \(format.string(from: Date())).png"
+        panel.beginSheetModal(for: window) { [model] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url)
+                model.markExported()
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        canvas.commitText()
+        guard model.hasUnexportedEdits else { return true }
+        let alert = NSAlert()
+        alert.messageText = "복사하거나 저장하지 않은 주석이 있습니다."
+        alert.informativeText = "창을 닫으면 주석이 사라집니다."
+        alert.addButton(withTitle: "복사하고 닫기")
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: "버리기").hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak self] response in
+            switch response {
+            case .alertFirstButtonReturn:
+                self?.canvas.copy(nil)
+                if self?.model.hasUnexportedEdits == false { sender.close() }
+            case .alertThirdButtonReturn:
+                sender.close()
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) { onClose?(self) }
+}
