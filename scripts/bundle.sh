@@ -19,6 +19,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/Inkover" "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
-codesign --force --sign - --entitlements Resources/Inkover.entitlements "$app"
+# ad-hoc 서명의 기본 신원은 빌드 해시라서, 그대로 두면 업데이트한 앱을 macOS 가 다른 앱으로 보고
+# 로그인 항목 재등록을 거부한다. 번들 ID 를 신원으로 지정한다.
+id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)"
+codesign --force --sign - --requirements "=designated => identifier \"$id\"" \
+  --entitlements Resources/Inkover.entitlements "$app"
 codesign --verify --strict "$app"
 echo "$PWD/$app"

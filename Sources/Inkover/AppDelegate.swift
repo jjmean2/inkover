@@ -1,11 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
 import InkoverCore
+import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var editors: [EditorWindowController] = []
     private var statusItem: NSStatusItem?
     private var hotKey: HotKey?
+    private let loginItem = LoginItem()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -16,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "pencil.and.outline", accessibilityDescription: "Inkover")
         item.menu = makeStatusMenu()
         statusItem = item
+        do { try loginItem.refresh() } catch { NSLog("로그인 항목을 다시 등록하지 못했습니다: %@", "\(error)") }
     }
 
     // MARK: 열기
@@ -106,6 +109,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
+    @objc func toggleLoginItem(_ sender: Any?) {
+        // 시스템 설정에서 끈 항목은 앱이 다시 켤 수 없다.
+        if SMAppService.mainApp.status == .requiresApproval { return SMAppService.openSystemSettingsLoginItems() }
+        do {
+            try loginItem.setEnabled(!loginItem.isEnabled)
+        } catch {
+            // 0.1.0 을 로그인 항목에 직접 추가했다면 그 기록 때문에 거부된다. 지우면 풀린다.
+            notify("자동 시작 설정을 바꾸지 못했습니다.",
+                   "시스템 설정 > 일반 > 로그인 항목에 Inkover 가 이미 있으면 지운 뒤 다시 켜 주세요.\n\(error.localizedDescription)")
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleLoginItem(_:)) { item.state = loginItem.isEnabled ? .on : .off }
+        return true
+    }
+
     // MARK: 메뉴
 
     private func makeStatusMenu() -> NSMenu {
@@ -118,6 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "⌃⇧⌘A 는 다른 앱이 쓰고 있습니다", action: nil, keyEquivalent: "")
         }
         menu.addItem(withTitle: "파일 열기…", action: #selector(openDocument(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "로그인 시 자동 시작", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Inkover 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return menu

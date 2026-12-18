@@ -7,8 +7,11 @@ App Sandbox 에 네트워크 권한을 넣지 않아 이미지를 외부로 보�
 
 ```sh
 brew install jjmean2/tap/inkover
-brew services start inkover   # 지금 실행하고 로그인할 때마다 자동 실행
+inkover   # 실행
 ```
+
+로그인할 때마다 켜지게 하려면 메뉴 막대 아이콘에서 **로그인 시 자동 시작**을 켠다.
+앱을 삭제하기 전에는 이 설정을 먼저 끈다. 켠 채로 지우면 시스템 설정의 로그인 항목에 남을 수 있다.
 
 소스를 받아 그 자리에서 빌드하므로 Xcode 나 Command Line Tools 가 필요하다. macOS 13 이상.
 
@@ -50,7 +53,8 @@ swift test
 
 1. `Resources/Info.plist` 의 `CFBundleShortVersionString` 을 올리고 커밋한 뒤 `vX.Y.Z` 태그를 push 한다.
 2. [homebrew-tap](https://github.com/jjmean2/homebrew-tap) 의 `Formula/inkover.rb` 에서 `tag` 와 `revision` 을 바꾼다.
-3. 쓰는 쪽에서는 `brew update && brew upgrade inkover` 후 `brew services restart inkover`
+3. 쓰는 쪽에서는 `brew update && brew upgrade inkover` 후 Inkover 를 종료하고 `inkover` 로 다시 연다.
+   자동 시작은 새 버전을 한 번 열어야 새 위치로 다시 등록된다.
 
 ## 라이선스
 
