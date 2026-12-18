@@ -48,3 +48,7 @@ swift test
 1. `Resources/Info.plist` 의 `CFBundleShortVersionString` 을 올리고 커밋한 뒤 `vX.Y.Z` 태그를 push 한다.
 2. [homebrew-tap](https://github.com/jjmean2/homebrew-tap) 의 `Formula/inkover.rb` 에서 `tag` 와 `revision` 을 바꾼다.
 3. 쓰는 쪽에서는 `brew update && brew upgrade inkover` 후 `brew services restart inkover`
+
+## 라이선스
+
+[MIT](LICENSE)
