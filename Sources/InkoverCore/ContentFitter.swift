@@ -67,7 +67,9 @@ struct PixelBox: Equatable {
 enum ContentFitter {
     /// 대충 잡은 영역을 내용의 경계에 맞춘다. 테두리에서 가장 흔한 색을 배경으로 본다.
     /// 테두리가 내용을 가로지르면 내용이 끝나는 곳까지 조금 넓히고, 그다음 빈 배경을 걷어 낸다.
-    static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat) -> CGRect? {
+    /// 결과에는 `padding` 만큼 여백을 두되, 옆 내용에 닿지 않게 `minimum` 까지 줄인다.
+    static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
+                    padding: CGFloat, minimum: CGFloat) -> CGRect? {
         let imageRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let start = rect.integral.intersection(imageRect)
         guard !start.isEmpty else { return nil }
@@ -77,7 +79,9 @@ enum ContentFitter {
 
         let original = PixelBox(start.offsetBy(dx: -search.minX, dy: -search.minY))
         var box = original
-        let background = bitmap.borderColor(box).color
+        let (background, share) = bitmap.borderColor(box)
+        // 사진처럼 배경이라 할 색이 없으면 맞추지 않는다.
+        guard share >= 0.3 else { return nil }
         func isContent(_ x: Int, _ y: Int) -> Bool { !bitmap[x, y].isSimilar(to: background) }
         func row(_ y: Int) -> Bool { (box.left..<box.right).contains { isContent($0, y) } }
         func column(_ x: Int) -> Bool { (box.top..<box.bottom).contains { isContent(x, $0) } }
@@ -130,6 +134,21 @@ enum ContentFitter {
         while !row(box.bottom - 1) { box.bottom -= 1 }
         while !column(box.left) { box.left += 1 }
         while !column(box.right - 1) { box.right -= 1 }
-        return box.rect.offsetBy(dx: search.minX, dy: search.minY)
+
+        // 여백. 바깥쪽 빈 줄을 세어 옆 내용까지의 거리를 넘지 않게 한다.
+        let fitted = box
+        let wanted = Int(padding.rounded(.up))
+        func room(_ available: Int, _ isBlank: (Int) -> Bool) -> CGFloat {
+            let blank = (0..<min(wanted, available)).prefix(while: isBlank).count
+            // 이미지 끝까지 비어 있으면 막을 내용이 없다.
+            return blank == available ? padding : min(max(CGFloat(blank), minimum), padding)
+        }
+        let l = room(fitted.left) { !column(fitted.left - 1 - $0) }
+        let r = room(bitmap.width - fitted.right) { !column(fitted.right + $0) }
+        let t = room(fitted.top) { !row(fitted.top - 1 - $0) }
+        let b = room(bitmap.height - fitted.bottom) { !row(fitted.bottom + $0) }
+        let result = fitted.rect
+        return CGRect(x: result.minX - l + search.minX, y: result.minY - t + search.minY,
+                      width: result.width + l + r, height: result.height + t + b)
     }
 }

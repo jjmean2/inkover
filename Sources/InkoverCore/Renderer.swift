@@ -49,7 +49,9 @@ public final class Renderer {
             guard a.kind != .pixelate, a.kind != .blur, !a.isClipped,
                   !area.insetBy(dx: -0.5, dy: -0.5).contains(a.bounds(scale: scale)) else { return result }
             return result.union(a.paintBounds(scale: scale))
-        }.integral
+        }
+        // 소수점 오차 때문에 1px 더 넓어지지 않게 살짝 줄인 뒤 정수로 맞춘다.
+        .insetBy(dx: 0.01, dy: 0.01).integral
     }
 
     /// 원본 이미지가 보이는 범위. 잘라낸 부분은 작업 영역이 넓어져도 다시 드러나면 안 된다.
@@ -76,10 +78,12 @@ public final class Renderer {
     }
 
     /// 대충 잡은 영역을 내용에 맞춘다. `composite` 면 주석까지 포함한 결과를 기준으로 한다.
-    public func fit(_ rect: CGRect, state: EditState, composite: Bool) -> CGRect? {
+    public func fit(_ rect: CGRect, state: EditState, composite: Bool,
+                    padding: CGFloat = 0, minimum: CGFloat = 0) -> CGRect? {
         let area = composite ? canvasRect(for: state) : sourceRect(for: state)
         guard !area.isEmpty, let image = composite ? export(state) : base.cropping(to: area) else { return nil }
-        return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale)?
+        return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale,
+                                 padding: padding, minimum: minimum)?
             .offsetBy(dx: area.minX, dy: area.minY)
     }
 

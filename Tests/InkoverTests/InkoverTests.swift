@@ -332,6 +332,47 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.annotations[1].start, e.model.visibleRect.origin)
     }
 
+    /// 큰 스크린샷은 축소된 채로 열린다.
+    func testPointerMappingWhenZoomedOut() {
+        let e = editor(sample(width: 6000, height: 4000))
+        XCTAssertLessThan(e.canvas.enclosingScrollView!.magnification, 1)
+        let from = windowPoint(e, 50, 50), to = windowPoint(e, -30, -20)
+        send(e, .leftMouseDown, at: from)
+        for _ in 0..<4 {
+            send(e, .leftMouseDragged, at: to)
+            settle()
+        }
+        send(e, .leftMouseUp, at: to)
+        let end = e.model.state.annotations[0].end
+        XCTAssertEqual(end.x, -60, accuracy: 0.01)
+        XCTAssertEqual(end.y, -40, accuracy: 0.01)
+        settle()
+        key(e, 7)
+        drag(e, 0, 0, 100, 100)
+        XCTAssertEqual(e.model.state.annotations[1].start.x, e.model.visibleRect.minX, accuracy: 0.01)
+        XCTAssertEqual(e.model.state.annotations[1].start.y, e.model.visibleRect.minY, accuracy: 0.01)
+    }
+
+    func testCroppedOutAnnotationIsNotClickable() {
+        let e = editor(framed())
+        key(e, 7)
+        drag(e, 80, 80, 95, 95)
+        key(e, 8)
+        drag(e, 100, 100, 400, 400)
+        key(e, 36)
+        XCTAssertNil(e.model.hit(CGPoint(x: 90, y: 90)))
+    }
+
+    func testFitIgnoresBusyBackground() throws {
+        var bytes = [UInt8](repeating: 255, count: 100 * 100 * 4)
+        for i in 0..<(100 * 100) { for c in 0..<3 { bytes[i * 4 + c] = UInt8((i * (37 + c * 50) + i / 100 * 91) % 256) } }
+        let image = bytes.withUnsafeMutableBytes {
+            CGContext(data: $0.baseAddress, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 400,
+                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        }
+        XCTAssertNil(Renderer(base: image, scale: 1).fit(CGRect(x: 10, y: 10, width: 60, height: 60), state: EditState(), composite: false))
+    }
+
     func testTransparentEdgeStaysTransparent() throws {
         let ctx = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -426,6 +467,16 @@ final class InkoverTests: XCTestCase {
             let loose = CGRect(x: 180, y: 60, width: right - 180, height: 80)
             XCTAssertEqual(renderer.fit(loose, state: EditState(), composite: false), CGRect(x: 200, y: 80, width: 118, height: 40))
         }
+        // 테두리를 그려도 12px 옆의 다음 단어를 덮지 않는다.
+        let e = editor(LoadedImage(image: ctx.makeImage()!, scale: 1))
+        key(e, 15)
+        e.model.setLevel(3)
+        drag(e, 180, 60, 296, 140)
+        key(e, 3)
+        let painted = e.model.state.annotations[0].paintBounds(scale: 1)
+        XCTAssertLessThanOrEqual(painted.maxX, 330)
+        XCTAssertGreaterThanOrEqual(painted.maxX, 318)
+        XCTAssertLessThan(painted.minX, 200)
     }
 
     func testFitCropAndAnnotation() {

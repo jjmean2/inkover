@@ -4,12 +4,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 이미지가 창보다 작으면 가운데에 둔다.
+/// 캔버스 크기를 정수로 내려서 생기는 1pt 미만의 틈은 무시해야 화면이 미세하게 움직이지 않는다.
 private final class CenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
         var r = super.constrainBoundsRect(proposed)
         guard let doc = documentView?.frame else { return r }
-        if r.width > doc.width { r.origin.x = (doc.width - r.width) / 2 }
-        if r.height > doc.height { r.origin.y = (doc.height - r.height) / 2 }
+        if r.width - doc.width >= 1 { r.origin.x = (doc.width - r.width) / 2 }
+        if r.height - doc.height >= 1 { r.origin.y = (doc.height - r.height) / 2 }
         return r
     }
 }

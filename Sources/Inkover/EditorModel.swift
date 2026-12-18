@@ -203,7 +203,10 @@ final class EditorModel: ObservableObject {
         // 화면에서 위에 보이는 것부터 찾는다. 픽셀화·블러는 항상 아래에 그려진다.
         let isEffect = { (a: Annotation) in a.kind == .pixelate || a.kind == .blur }
         let ordered = state.annotations.filter(isEffect) + state.annotations.filter { !isEffect($0) }
-        return ordered.last { $0.hitTest(p, scale: scale) }
+        guard !ordered.isEmpty else { return nil }
+        let visible = visibleRect
+        // 잘려서 안 보이는 주석은 잡히지 않게 한다.
+        return ordered.last { $0.hitTest(p, scale: scale) && $0.paintBounds(scale: scale).intersects(visible) }
     }
 
     var nextNumber: Int {
@@ -244,14 +247,17 @@ final class EditorModel: ObservableObject {
     func fitToContent() -> Bool {
         guard canFit else { return false }
         if let crop = pendingCrop {
-            guard let r = renderer.fit(crop, state: state, composite: true) else { return false }
-            pendingCrop = r.insetBy(dx: -8 * scale, dy: -8 * scale).integral.intersection(visibleRect)
+            guard let r = renderer.fit(crop, state: state, composite: true, padding: 8 * scale) else { return false }
+            pendingCrop = r.integral.intersection(visibleRect)
             return true
         }
-        guard let a = selected, let r = renderer.fit(a.rect, state: state, composite: false) else { return false }
+        guard let a = selected else { return false }
         // 테두리는 내용에 닿지 않게, 가리기는 글자 가장자리까지 덮이게 여유를 둔다.
-        let margin = a.kind == .rectangle ? a.lineWidth(scale: scale) / 2 + 4 * scale : 2 * scale
-        let box = r.insetBy(dx: -margin, dy: -margin)
+        let stroke = a.kind == .rectangle ? a.lineWidth(scale: scale) : 0
+        let padding = stroke > 0 ? stroke + 4 * scale : 2 * scale
+        guard let r = renderer.fit(a.rect, state: state, composite: false, padding: padding, minimum: stroke)
+        else { return false }
+        let box = r.insetBy(dx: stroke / 2, dy: stroke / 2)
         edit { state in
             guard let i = state.annotations.firstIndex(where: { $0.id == a.id }) else { return }
             state.annotations[i].start = box.origin
