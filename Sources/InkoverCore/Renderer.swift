@@ -11,7 +11,9 @@ public final class Renderer {
     private struct EffectKey: Hashable {
         let kind: Annotation.Kind
         let x, y, w, h, size: Int
+        let source: [CGFloat]
     }
+    private var backgrounds: [String: CGColor] = [:]
     private var effects: [EffectKey: CGImage] = [:]
     private lazy var ciContext = CIContext()
 
@@ -26,22 +28,80 @@ public final class Renderer {
     }
 
     public func export(_ state: EditState) -> CGImage? {
-        let area = state.crop ?? fullRect
+        let area = canvasRect(for: state)
         guard let ctx = CGContext(data: nil, width: Int(area.width), height: Int(area.height),
                                   bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: 0, y: area.height)
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -area.minX, y: -area.minY)
-        draw(state.annotations, in: ctx)
+        draw(state, in: ctx)
         return ctx.makeImage()
     }
 
+    // MARK: 영역
+
+    /// 결과 이미지의 범위. 자른 영역(없으면 원본)에서 시작해 밖으로 나간 주석만큼 넓힌다.
+    public func canvasRect(for state: EditState) -> CGRect {
+        let area = state.crop ?? fullRect
+        return state.annotations.reduce(area) { result, a in
+            // 픽셀화·블러는 원본에만 적용되고, 선 굵기만 살짝 걸친 것은 넘친 것으로 보지 않는다.
+            guard a.kind != .pixelate, a.kind != .blur, !a.isClipped,
+                  !area.insetBy(dx: -0.5, dy: -0.5).contains(a.bounds(scale: scale)) else { return result }
+            return result.union(a.paintBounds(scale: scale))
+        }.integral
+    }
+
+    /// 원본 이미지가 보이는 범위. 잘라낸 부분은 작업 영역이 넓어져도 다시 드러나면 안 된다.
+    private func sourceRect(for state: EditState) -> CGRect {
+        let r = (state.crop ?? fullRect).intersection(fullRect)
+        return r.isNull ? .zero : r
+    }
+
+    /// 넓어진 부분을 채울 색. 보이는 이미지의 가장자리에서 가장 흔한 색이고, 뚜렷하지 않으면 흰색이다.
+    private func background(around source: CGRect) -> CGColor {
+        let key = "\(source)"
+        if let color = backgrounds[key] { return color }
+        var color = NSColor.white.cgColor
+        if !source.isEmpty, let image = base.cropping(to: source), let bitmap = Bitmap(image, colorSpace: colorSpace) {
+            let (p, share) = bitmap.borderColor(PixelBox(CGRect(origin: .zero, size: source.size)))
+            if share >= 0.5 {
+                let alpha = CGFloat(p.a) / 255
+                let parts = [p.r, p.g, p.b].map { alpha > 0 ? min(CGFloat($0) / 255 / alpha, 1) : 0 }
+                color = CGColor(colorSpace: colorSpace, components: parts + [alpha]) ?? color
+            }
+        }
+        backgrounds[key] = color
+        return color
+    }
+
+    /// 대충 잡은 영역을 내용에 맞춘다. `composite` 면 주석까지 포함한 결과를 기준으로 한다.
+    public func fit(_ rect: CGRect, state: EditState, composite: Bool) -> CGRect? {
+        let area = composite ? canvasRect(for: state) : sourceRect(for: state)
+        guard !area.isEmpty, let image = composite ? export(state) : base.cropping(to: area) else { return nil }
+        return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale)?
+            .offsetBy(dx: area.minX, dy: area.minY)
+    }
+
     /// `ctx` 는 원점이 왼쪽 위인 픽셀 좌표계여야 한다.
-    public func draw(_ annotations: [Annotation], in ctx: CGContext, hiding hidden: UUID? = nil) {
+    public func draw(_ state: EditState, in ctx: CGContext, hiding hidden: UUID? = nil) {
+        let annotations = state.annotations
+        let canvas = canvasRect(for: state), source = sourceRect(for: state)
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: canvas)
+        if canvas != source {
+            ctx.setFillColor(background(around: source))
+            ctx.addRect(canvas)
+            ctx.addRect(source)
+            ctx.fillPath(using: .evenOdd)
+        }
+        ctx.saveGState()
+        ctx.clip(to: source)
         drawImage(base, in: fullRect, ctx)
         // 픽셀화·블러는 원본에서 만들므로 먼저 그려야 다른 주석을 지우지 않는다.
-        for a in annotations where a.kind == .pixelate || a.kind == .blur { drawEffect(a, ctx) }
+        for a in annotations where a.kind == .pixelate || a.kind == .blur { drawEffect(a, source, ctx) }
+        ctx.restoreGState()
         for a in annotations where a.kind != .pixelate && a.kind != .blur && a.id != hidden {
             ctx.saveGState()
             drawShape(a, ctx)
@@ -123,7 +183,7 @@ public final class Renderer {
         let length = hypot(dx, dy)
         guard length > 0 else { return }
         let ux = dx / length, uy = dy / length
-        let head = min(width * 3 + 6 * scale, length)
+        let head = a.arrowHead(scale: scale)
         let half = head * 0.5
         let neck = CGPoint(x: a.end.x - ux * head, y: a.end.y - uy * head)
         if length > head {
@@ -144,14 +204,15 @@ public final class Renderer {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    private func drawEffect(_ a: Annotation, _ ctx: CGContext) {
-        let r = a.rect.integral.intersection(fullRect)
+    private func drawEffect(_ a: Annotation, _ source: CGRect, _ ctx: CGContext) {
+        let r = a.rect.integral.intersection(source)
         guard !r.isEmpty else { return }
         let size = a.effectSize(scale: scale)
-        let key = EffectKey(kind: a.kind, x: Int(r.minX), y: Int(r.minY), w: Int(r.width), h: Int(r.height), size: Int(size))
+        let key = EffectKey(kind: a.kind, x: Int(r.minX), y: Int(r.minY), w: Int(r.width), h: Int(r.height), size: Int(size),
+                            source: [source.minX, source.minY, source.width, source.height])
         if effects[key] == nil {
             if effects.count > 32 { effects.removeAll() }
-            effects[key] = makeEffect(a.kind, r, size)
+            effects[key] = makeEffect(a.kind, r, size, source)
         }
         if let image = effects[key] {
             drawImage(image, in: r, ctx)
@@ -162,10 +223,14 @@ public final class Renderer {
         }
     }
 
-    private func makeEffect(_ kind: Annotation.Kind, _ r: CGRect, _ size: CGFloat) -> CGImage? {
+    private func makeEffect(_ kind: Annotation.Kind, _ r: CGRect, _ size: CGFloat, _ source: CGRect) -> CGImage? {
         if kind == .pixelate { return makePixelated(r, size) }
-        let ciRect = CGRect(x: r.minX, y: CGFloat(base.height) - r.maxY, width: r.width, height: r.height)
-        let output = CIImage(cgImage: base).clampedToExtent()
+        func flip(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minX, y: CGFloat(base.height) - r.maxY, width: r.width, height: r.height)
+        }
+        let ciRect = flip(r)
+        // 잘라낸 부분의 색이 번져 들어오지 않도록 보이는 범위만 쓴다.
+        let output = CIImage(cgImage: base).cropped(to: flip(source)).clampedToExtent()
             .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: size])
         return ciContext.createCGImage(output, from: ciRect, format: .RGBA8, colorSpace: colorSpace)
     }

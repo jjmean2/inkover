@@ -15,6 +15,8 @@ public struct Annotation: Identifiable, Equatable {
     public var level: Int
     public var text: String
     public var number: Int
+    /// 자르기에 걸쳐 잘린 주석. 다시 옮기기 전까지는 작업 영역을 넓히지 않는다.
+    public var isClipped = false
 
     public init(kind: Kind, start: CGPoint, end: CGPoint, color: InkColor = .red,
                 level: Int = 2, text: String = "", number: Int = 1) {
@@ -66,6 +68,39 @@ public struct Annotation: Identifiable, Equatable {
         }
     }
 
+    /// 실제로 칠해지는 범위
+    public func paintBounds(scale: CGFloat) -> CGRect {
+        let width = lineWidth(scale: scale)
+        switch kind {
+        case .arrow:
+            let side = max(width, arrowHead(scale: scale)) / 2
+            return rect.insetBy(dx: -side, dy: -side)
+        case .line, .rectangle, .ellipse:
+            return rect.insetBy(dx: -width / 2, dy: -width / 2)
+        default:
+            return bounds(scale: scale)
+        }
+    }
+
+    public func arrowHead(scale: CGFloat) -> CGFloat {
+        min(lineWidth(scale: scale) * 3 + 6 * scale, hypot(end.x - start.x, end.y - start.y))
+    }
+
+    /// 선택 상자가 이 주석에 닿는지. 속이 빈 도형의 안쪽만 그은 경우는 빼 준다.
+    public func touches(_ box: CGRect, scale: CGFloat) -> Bool {
+        switch kind {
+        case .arrow, .line:
+            return (0...200).contains { i in
+                let t = CGFloat(i) / 200
+                return box.contains(CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            }
+        case .rectangle, .ellipse:
+            return paintBounds(scale: scale).intersects(box) && !rect.contains(box)
+        default:
+            return bounds(scale: scale).intersects(box)
+        }
+    }
+
     public var handles: [CGPoint] {
         switch kind {
         case .text, .number: return []
@@ -75,6 +110,7 @@ public struct Annotation: Identifiable, Equatable {
     }
 
     public mutating func moveHandle(_ index: Int, to p: CGPoint) {
+        isClipped = false
         switch index {
         case 0: start = p
         case 1: end = p
@@ -85,6 +121,7 @@ public struct Annotation: Identifiable, Equatable {
     }
 
     public mutating func translate(dx: CGFloat, dy: CGFloat) {
+        isClipped = false
         start.x += dx; start.y += dy
         end.x += dx; end.y += dy
     }

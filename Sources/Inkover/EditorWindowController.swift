@@ -28,13 +28,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         canvas = CanvasView(model: model)
 
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        let margin: CGFloat = 40
-        let size = NSSize(width: min(max(canvas.frame.width + margin, 900), screen.width * 0.9),
-                          height: min(max(canvas.frame.height + margin + Self.toolbarHeight, 420), screen.height * 0.9))
+        let margin = CanvasView.gutter * 2
+        let image = NSSize(width: model.visibleRect.width / model.scale, height: model.visibleRect.height / model.scale)
+        let size = NSSize(width: min(max(image.width + margin, 980), screen.width * 0.9),
+                          height: min(max(image.height + margin + Self.toolbarHeight, 420), screen.height * 0.9))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = title
-        window.contentMinSize = NSSize(width: 860, height: 300)
+        window.contentMinSize = NSSize(width: 960, height: 300)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         super.init(window: window)
@@ -44,6 +45,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let toolbar = NSHostingView(rootView: ToolbarView(
             model: model,
             choose: { [weak self] in self?.canvas.choose($0) },
+            fit: { [weak self] in self?.canvas.fitToContent() },
             save: { [weak self] in self?.saveDocument(nil) },
             copy: { [weak self] in self?.canvas.copy(nil) }))
         toolbar.sizingOptions = []
@@ -65,8 +67,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         content.addSubview(toolbar)
         window.contentView = content
 
-        let fit = min((scroll.frame.width - 20) / canvas.frame.width, (scroll.frame.height - 20) / canvas.frame.height)
+        let fit = min(scroll.frame.width / (image.width + margin), scroll.frame.height / (image.height + margin))
         if fit < 1 { scroll.magnification = fit }
+        canvas.observe(scroll)
+        canvas.layoutCanvas()
         window.center()
         window.makeFirstResponder(canvas)
     }

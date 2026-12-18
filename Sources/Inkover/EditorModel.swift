@@ -81,7 +81,7 @@ final class EditorModel: ObservableObject {
     }
     @Published private(set) var color: InkColor = .red
     @Published private(set) var level = 2
-    @Published var selection: UUID?
+    @Published var selection: Set<UUID> = []
     @Published var pendingCrop: CGRect?
 
     private var undoStack: [EditState] = []
@@ -92,15 +92,17 @@ final class EditorModel: ObservableObject {
         renderer = Renderer(base: image.image, scale: image.scale)
     }
 
-    var visibleRect: CGRect { state.crop ?? renderer.fullRect }
+    /// 주석이 넘친 만큼 넓어진 작업 영역
+    var visibleRect: CGRect { renderer.canvasRect(for: state) }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     /// 복사하거나 저장하지 않은 편집이 있는지
     var hasUnexportedEdits: Bool { state != exported }
 
-    var selected: Annotation? {
-        state.annotations.first { $0.id == selection }
-    }
+    var selectedAll: [Annotation] { state.annotations.filter { selection.contains($0.id) } }
+
+    /// 하나만 선택했을 때의 그 주석
+    var selected: Annotation? { selection.count == 1 ? selectedAll.first : nil }
 
     // MARK: 편집
 
@@ -126,6 +128,14 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    func updateSelected(_ change: (inout Annotation) -> Void) {
+        updateLive { state in
+            for i in state.annotations.indices where selection.contains(state.annotations[i].id) {
+                change(&state.annotations[i])
+            }
+        }
+    }
+
     func undo() {
         guard let old = undoStack.popLast() else { return }
         redoStack.append(state)
@@ -141,13 +151,13 @@ final class EditorModel: ObservableObject {
     private func restore(_ new: EditState) {
         state = new
         pendingCrop = nil
-        if selected == nil { selection = nil }
+        selection = Set(selectedAll.map(\.id))
     }
 
     func deleteSelection() {
-        guard let id = selection else { return }
-        edit { $0.annotations.removeAll { $0.id == id } }
-        selection = nil
+        guard !selection.isEmpty else { return }
+        edit { $0.annotations.removeAll { selection.contains($0.id) } }
+        selection = []
     }
 
     func setColor(_ new: InkColor) {
@@ -157,22 +167,36 @@ final class EditorModel: ObservableObject {
 
     func setLevel(_ new: Int) {
         level = min(max(new, 0), Annotation.levelCount - 1)
-        changeSelected { $0.level = self.level }
+        changeSelected {
+            $0.level = self.level
+            $0.isClipped = false
+        }
     }
 
     private func changeSelected(_ change: (inout Annotation) -> Void) {
-        guard let id = selection else { return }
         let old = state
-        update(id, change)
+        updateSelected(change)
         record(since: old)
     }
 
     func select(_ a: Annotation?) {
-        selection = a?.id
+        selection = a.map { [$0.id] } ?? []
         if let a {
             color = a.color
             level = a.level
         }
+    }
+
+    /// 선택 상자에 닿은 주석. 잘려서 안 보이는 것은 뺀다.
+    func touching(_ box: CGRect) -> Set<UUID> {
+        let visible = box.intersection(visibleRect)
+        guard !visible.isNull else { return [] }
+        return Set(state.annotations.filter { $0.touches(visible, scale: scale) }.map(\.id))
+    }
+
+    func selectAll() {
+        tool = .select
+        selection = Set(state.annotations.filter { $0.paintBounds(scale: scale).intersects(visibleRect) }.map(\.id))
     }
 
     func hit(_ p: CGPoint) -> Annotation? {
@@ -188,13 +212,53 @@ final class EditorModel: ObservableObject {
 
     func applyCrop() {
         guard let rect = pendingCrop else { return }
-        edit { $0.crop = rect }
+        edit { state in
+            state.crop = rect
+            for i in state.annotations.indices {
+                state.annotations[i].isClipped = !rect.contains(state.annotations[i].paintBounds(scale: scale))
+            }
+        }
         pendingCrop = nil
         tool = .select
     }
 
     func resetCrop() {
-        edit { $0.crop = nil }
+        edit { state in
+            state.crop = nil
+            for i in state.annotations.indices { state.annotations[i].isClipped = false }
+        }
+    }
+
+    // MARK: 내용에 맞춤
+
+    /// 자르기 영역이나 하나만 선택한 사각형 계열 주석을 맞출 수 있다.
+    var canFit: Bool {
+        if pendingCrop != nil { return true }
+        switch selected?.kind {
+        case .rectangle, .highlight, .pixelate, .blur, .redact: return true
+        default: return false
+        }
+    }
+
+    /// 맞출 내용을 찾지 못하면 false
+    func fitToContent() -> Bool {
+        guard canFit else { return false }
+        if let crop = pendingCrop {
+            guard let r = renderer.fit(crop, state: state, composite: true) else { return false }
+            pendingCrop = r.insetBy(dx: -8 * scale, dy: -8 * scale).integral.intersection(visibleRect)
+            return true
+        }
+        guard let a = selected, let r = renderer.fit(a.rect, state: state, composite: false) else { return false }
+        // 테두리는 내용에 닿지 않게, 가리기는 글자 가장자리까지 덮이게 여유를 둔다.
+        let margin = a.kind == .rectangle ? a.lineWidth(scale: scale) / 2 + 4 * scale : 2 * scale
+        let box = r.insetBy(dx: -margin, dy: -margin)
+        edit { state in
+            guard let i = state.annotations.firstIndex(where: { $0.id == a.id }) else { return }
+            state.annotations[i].start = box.origin
+            state.annotations[i].end = CGPoint(x: box.maxX, y: box.maxY)
+            state.annotations[i].isClipped = false
+        }
+        return true
     }
 
     // MARK: 내보내기

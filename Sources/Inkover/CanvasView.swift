@@ -11,11 +11,20 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private enum Drag {
         case create(UUID, from: CGPoint, old: EditState)
-        case move(UUID, last: CGPoint, old: EditState)
+        /// 여러 개 중 하나를 눌렀다가 안 움직이고 떼면 `collapse` 만 선택한다.
+        case move(last: CGPoint, old: EditState, collapse: UUID?)
+        case marquee(from: CGPoint, keeping: Set<UUID>)
         case handle(UUID, Int, old: EditState)
         case crop(from: CGPoint)
     }
     private var drag: Drag?
+    private var marquee: CGRect?
+    /// 뷰 좌표를 정할 때 쓰는 작업 영역. 드래그 중에 영역이 넓어져도 좌표가 흔들리지 않게 고정해 둔다.
+    private var layoutRect = CGRect.zero
+    /// 작업 영역의 왼쪽 위가 놓인 뷰 좌표
+    private(set) var contentOrigin = CGPoint.zero
+    /// 이미지 바깥에도 그릴 수 있게 두는 최소 여백
+    static let gutter: CGFloat = 32
     private var textEditor: InlineTextView?
     private var editingID: UUID?
     private var textEditOld = EditState()
@@ -25,7 +34,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         self.model = model
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL, .png, .tiff])
-        syncSize()
+        layoutCanvas()
         subscription = model.objectWillChange.sink { [weak self] in
             // objectWillChange 는 값이 바뀌기 전에 오므로 다음 차례에 반영한다.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.modelChanged() } }
@@ -39,23 +48,63 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func modelChanged() {
-        syncSize()
+        layoutCanvas()
         styleTextEditor()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
-    private func syncSize() {
+    /// 뷰는 이미지와 여백을 담고, 창이 더 크면 창을 채운다.
+    @objc func layoutCanvas() {
+        guard drag == nil, editingID == nil else { return }
         let r = model.visibleRect
-        let size = NSSize(width: r.width / model.scale, height: r.height / model.scale)
-        if frame.size != size { setFrameSize(size) }
+        let size = CGSize(width: r.width / model.scale, height: r.height / model.scale)
+        let clip = superview as? NSClipView
+        let viewport = clip?.bounds.size ?? .zero
+        let newSize = NSSize(width: max(size.width + Self.gutter * 2, viewport.width.rounded(.down)),
+                             height: max(size.height + Self.gutter * 2, viewport.height.rounded(.down)))
+        let origin = CGPoint(x: ((newSize.width - size.width) / 2).rounded(.down),
+                             y: ((newSize.height - size.height) / 2).rounded(.down))
+        guard newSize != frame.size || origin != contentOrigin || r != layoutRect else { return }
+
+        // 화면 가운데에 보이던 곳이 그대로 가운데에 남게 한다.
+        let middle = clip.map { CGPoint(x: $0.bounds.midX, y: $0.bounds.midY) } ?? .zero
+        let anchor = imagePoint(inView: middle)
+        setFrameSize(newSize)
+        contentOrigin = origin
+        layoutRect = r
+        if let clip {
+            let p = viewPoint(anchor)
+            let target = NSRect(x: p.x - viewport.width / 2, y: p.y - viewport.height / 2,
+                                width: viewport.width, height: viewport.height)
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        }
+        needsDisplay = true
+    }
+
+    /// 창 크기나 배율이 바뀔 때도 다시 배치한다.
+    func observe(_ scroll: NSScrollView) {
+        scroll.contentView.postsFrameChangedNotifications = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(layoutCanvas), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        center.addObserver(self, selector: #selector(layoutCanvas), name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
     }
 
     // MARK: 좌표
 
     private func imagePoint(_ event: NSEvent) -> CGPoint {
-        let p = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: p.x * model.scale + model.visibleRect.minX, y: p.y * model.scale + model.visibleRect.minY)
+        imagePoint(inView: convert(event.locationInWindow, from: nil))
+    }
+
+    private func imagePoint(inView p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - contentOrigin.x) * model.scale + layoutRect.minX,
+                y: (p.y - contentOrigin.y) * model.scale + layoutRect.minY)
+    }
+
+    private func viewPoint(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - layoutRect.minX) / model.scale + contentOrigin.x,
+                y: (p.y - layoutRect.minY) / model.scale + contentOrigin.y)
     }
 
     private func clamp(_ p: CGPoint) -> CGPoint {
@@ -72,26 +121,33 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let area = model.visibleRect
         ctx.saveGState()
         ctx.clip(to: bounds)
+        ctx.translateBy(x: contentOrigin.x, y: contentOrigin.y)
         ctx.scaleBy(x: 1 / model.scale, y: 1 / model.scale)
-        ctx.translateBy(x: -area.minX, y: -area.minY)
-        model.renderer.draw(model.state.annotations, in: ctx, hiding: editingID)
+        ctx.translateBy(x: -layoutRect.minX, y: -layoutRect.minY)
+        model.renderer.draw(model.state, in: ctx, hiding: editingID)
         if editingID == nil { drawSelection(ctx) }
-        drawPendingCrop(ctx, area)
+        drawPendingCrop(ctx, model.visibleRect)
+        if let marquee {
+            ctx.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor)
+            ctx.fill(marquee)
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineWidth(screenLength(1))
+            ctx.stroke(marquee)
+        }
         ctx.restoreGState()
     }
 
     private func drawSelection(_ ctx: CGContext) {
-        guard let a = model.selected else { return }
-        let accent = NSColor.controlAccentColor.cgColor
         ctx.setLineWidth(screenLength(1.5))
-        ctx.setStrokeColor(accent)
-        if a.handles.isEmpty {
+        ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+        for a in model.selectedAll where model.selection.count > 1 || a.handles.isEmpty {
             let pad = screenLength(3)
-            ctx.stroke(a.bounds(scale: model.scale).insetBy(dx: -pad, dy: -pad))
+            ctx.stroke(a.paintBounds(scale: model.scale).insetBy(dx: -pad, dy: -pad))
         }
+        // 크기 조절은 하나만 선택했을 때 한다.
+        guard let a = model.selected else { return }
         let r = screenLength(4.5)
         for h in a.handles {
             let box = CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)
@@ -140,10 +196,23 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
         // 선택 도구이거나 ⌘ 를 누르고 있으면 기존 주석을 잡는다.
         if model.tool == .select || event.modifierFlags.contains(.command) {
-            let a = model.hit(p)
-            model.select(a)
-            if let a {
-                if a.kind == .text, event.clickCount == 2 { beginText(a) } else { drag = .move(a.id, last: p, old: old) }
+            let shift = event.modifierFlags.contains(.shift)
+            guard let a = model.hit(p) else {
+                if !shift { model.selection = [] }
+                drag = .marquee(from: p, keeping: model.selection)
+                return
+            }
+            if shift {
+                model.selection.formSymmetricDifference([a.id])
+                if model.selection.contains(a.id) { drag = .move(last: p, old: old, collapse: nil) }
+            } else if a.kind == .text, event.clickCount == 2 {
+                model.select(a)
+                beginText(a)
+            } else if model.selection.contains(a.id) {
+                drag = .move(last: p, old: old, collapse: a.id)
+            } else {
+                model.select(a)
+                drag = .move(last: p, old: old, collapse: nil)
             }
             return
         }
@@ -159,15 +228,15 @@ final class CanvasView: NSView, NSTextViewDelegate {
             a.start.y -= a.fontSize(scale: model.scale) * 0.6
             a.end = a.start
             model.updateLive { $0.annotations.append(a) }
-            model.selection = a.id
+            model.selection = [a.id]
             beginText(a, old: old)
         case .number:
             a.number = model.nextNumber
             model.updateLive { $0.annotations.append(a) }
-            model.selection = a.id
-            drag = .move(a.id, last: p, old: old)
+            model.selection = [a.id]
+            drag = .move(last: p, old: old, collapse: nil)
         default:
-            model.selection = nil
+            model.selection = []
             model.updateLive { $0.annotations.append(a) }
             drag = .create(a.id, from: p, old: old)
         }
@@ -179,9 +248,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch drag {
         case .create(let id, let from, _):
             model.update(id) { $0.end = shift ? constrain(p, from: from, kind: $0.kind) : p }
-        case .move(let id, let last, let old):
-            model.update(id) { $0.translate(dx: p.x - last.x, dy: p.y - last.y) }
-            drag = .move(id, last: p, old: old)
+        case .move(let last, let old, _):
+            guard p != last else { return }
+            model.updateSelected { $0.translate(dx: p.x - last.x, dy: p.y - last.y) }
+            drag = .move(last: p, old: old, collapse: nil)
+        case .marquee(let from, let keeping):
+            let box = CGRect(x: min(from.x, p.x), y: min(from.y, p.y), width: abs(p.x - from.x), height: abs(p.y - from.y))
+            marquee = box
+            model.selection = keeping.union(model.touching(box))
         case .handle(let id, let index, _):
             model.update(id) { a in
                 let anchors = [a.end, a.start, CGPoint(x: a.end.x, y: a.start.y), CGPoint(x: a.start.x, y: a.end.y)]
@@ -198,7 +272,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { drag = nil }
+        defer {
+            drag = nil
+            marquee = nil
+            needsDisplay = true
+            // 드래그 동안 미뤄 둔 영역 변경을 반영한다.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.modelChanged() } }
+        }
         switch drag {
         case .create(let id, _, let old):
             guard let a = model.state.annotations.first(where: { $0.id == id }) else { return }
@@ -210,12 +290,15 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if tooSmall {
                 model.updateLive { $0 = old }
             } else {
-                model.selection = id
+                model.selection = [id]
                 model.record(since: old)
             }
-        case .move(_, _, let old), .handle(_, _, let old):
+        case .move(_, let old, let collapse):
+            if let collapse { model.select(model.state.annotations.first { $0.id == collapse }) }
             model.record(since: old)
-        case .crop, nil:
+        case .handle(_, _, let old):
+            model.record(since: old)
+        case .crop, .marquee, nil:
             break
         }
     }
@@ -241,9 +324,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch event.keyCode {
         case 53: // esc
             if model.pendingCrop != nil { model.pendingCrop = nil }
-            else if model.selection != nil { model.selection = nil }
+            else if !model.selection.isEmpty { model.selection = [] }
             else { model.tool = .select }
         case 36, 76: model.applyCrop()
+        case 3: fitToContent() // F
         case 51, 117: model.deleteSelection()
         case 123: nudge(-step, 0)
         case 124: nudge(step, 0)
@@ -265,15 +349,21 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     func choose(_ tool: Tool) {
         commitText()
-        model.selection = nil
+        model.selection = []
         model.tool = tool
         window?.makeFirstResponder(self)
     }
 
+    func fitToContent() {
+        if !model.fitToContent() { NSSound.beep() }
+        window?.makeFirstResponder(self)
+    }
+
+    override func selectAll(_ sender: Any?) { model.selectAll() }
+
     private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
-        guard let id = model.selection else { return }
         let old = model.state
-        model.update(id) { $0.translate(dx: dx, dy: dy) }
+        model.updateSelected { $0.translate(dx: dx, dy: dy) }
         model.record(since: old)
     }
 
@@ -320,8 +410,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
               let manager = tv.layoutManager, let container = tv.textContainer else { return }
         manager.ensureLayout(for: container)
         let used = manager.usedRect(for: container).size
-        tv.frame = NSRect(x: (a.start.x - model.visibleRect.minX) / model.scale,
-                          y: (a.start.y - model.visibleRect.minY) / model.scale,
+        let origin = viewPoint(a.start)
+        tv.frame = NSRect(x: origin.x, y: origin.y,
                           width: used.width + 4, height: max(used.height, a.fontSize(scale: 1) * 1.2))
     }
 
@@ -342,13 +432,17 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.removeFromSuperview()
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             model.updateLive { $0.annotations.removeAll { $0.id == id } }
-            model.selection = nil
+            model.selection = []
         } else {
-            model.update(id) { $0.text = text }
+            model.update(id) {
+                if $0.text != text { $0.isClipped = false }
+                $0.text = text
+            }
         }
         model.record(since: textEditOld)
         window?.makeFirstResponder(self)
         needsDisplay = true
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.modelChanged() } }
     }
 
     // MARK: 메뉴 명령
@@ -377,11 +471,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     @objc func zoomIn(_ sender: Any?) { zoom(by: 1.25) }
     @objc func zoomOut(_ sender: Any?) { zoom(by: 0.8) }
-    @objc func actualSize(_ sender: Any?) { enclosingScrollView?.magnification = 1; needsDisplay = true }
+    @objc func actualSize(_ sender: Any?) { enclosingScrollView?.magnification = 1; layoutCanvas(); needsDisplay = true }
 
     private func zoom(by factor: CGFloat) {
         guard let scroll = enclosingScrollView else { return }
         scroll.magnification *= factor
+        layoutCanvas()
         needsDisplay = true
     }
 

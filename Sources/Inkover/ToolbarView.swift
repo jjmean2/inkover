@@ -4,6 +4,7 @@ import SwiftUI
 struct ToolbarView: View {
     @ObservedObject var model: EditorModel
     let choose: (Tool) -> Void
+    let fit: () -> Void
     let save: () -> Void
     let copy: () -> Void
 
@@ -51,7 +52,10 @@ struct ToolbarView: View {
             }
             Spacer(minLength: 8)
             if model.pendingCrop != nil {
-                Text("↩ 자르기 · esc 취소").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text("↩ 자르기").font(.callout).foregroundStyle(.secondary).fixedSize()
+            }
+            if model.canFit {
+                Button("맞춤", action: fit).buttonStyle(.bordered).help("영역을 내용에 맞추기 (F)")
             }
             Button("저장", action: save).buttonStyle(.bordered).help("PNG 로 저장 (⌘S)")
             Button("복사", action: copy).buttonStyle(.borderedProminent).help("이미지 복사 (⌘C)")

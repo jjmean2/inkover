@@ -38,7 +38,16 @@ final class InkoverTests: XCTestCase {
     /// 이미지 포인트 좌표로 실제 마우스 이벤트를 보낸다.
     private func mouse(_ e: EditorWindowController, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
                        flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
-        let p = e.canvas.convert(NSPoint(x: x, y: y), to: nil)
+        send(e, type, at: windowPoint(e, x, y), flags: flags, clicks: clicks)
+    }
+
+    /// 작업 영역 왼쪽 위를 기준으로 한 포인트 좌표를 창 좌표로 바꾼다.
+    private func windowPoint(_ e: EditorWindowController, _ x: CGFloat, _ y: CGFloat) -> NSPoint {
+        e.canvas.convert(NSPoint(x: x + e.canvas.contentOrigin.x, y: y + e.canvas.contentOrigin.y), to: nil)
+    }
+
+    private func send(_ e: EditorWindowController, _ type: NSEvent.EventType, at p: NSPoint,
+                      flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
         let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: flags, timestamp: 0,
                                        windowNumber: e.window!.windowNumber, context: nil, eventNumber: 0,
                                        clickCount: clicks, pressure: 1)!
@@ -92,7 +101,7 @@ final class InkoverTests: XCTestCase {
         XCTAssertTrue(e.model.state.annotations.isEmpty)
         e.canvas.redo(nil)
         XCTAssertEqual(e.model.state.annotations.count, 1)
-        e.model.selection = e.model.state.annotations[0].id
+        e.model.selection = [e.model.state.annotations[0].id]
         key(e, 51)
         XCTAssertTrue(e.model.state.annotations.isEmpty)
         e.canvas.undo(nil)
@@ -184,7 +193,6 @@ final class InkoverTests: XCTestCase {
         var out = try XCTUnwrap(e.model.exportImage())
         XCTAssertEqual([out.image.width, out.image.height], [400, 300])
         settle()
-        XCTAssertEqual(e.canvas.frame.size, NSSize(width: 200, height: 150))
         // 자른 뒤에 그린 위치도 원본 좌표와 맞아야 한다.
         key(e, 7)
         drag(e, 10, 10, 50, 50)
@@ -235,6 +243,224 @@ final class InkoverTests: XCTestCase {
             XCTAssertGreaterThan(inside, 500)
             XCTAssertEqual(outside, 0)
         }
+    }
+
+    // MARK: 작업 영역 확장
+
+    /// 바깥은 파랑, 가운데 (200,200)-(400,400) 은 흰색인 600x600 이미지
+    private func framed(scale: CGFloat = 1) -> LoadedImage {
+        let ctx = CGContext(data: nil, width: 600, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 200, y: 200, width: 200, height: 200))
+        return LoadedImage(image: ctx.makeImage()!, scale: scale)
+    }
+
+    func testCanvasGrowsAndShrinksWithAnnotation() throws {
+        let base = sample()
+        let renderer = Renderer(base: base.image, scale: 2)
+        var state = EditState()
+        state.annotations = [Annotation(kind: .redact, start: CGPoint(x: -100, y: -60), end: CGPoint(x: 50, y: 20))]
+        XCTAssertEqual(renderer.canvasRect(for: state), CGRect(x: -100, y: -60, width: 1300, height: 860))
+        let out = try XCTUnwrap(renderer.export(state))
+        XCTAssertEqual([out.width, out.height], [1300, 860])
+        for (x, y) in [(60, 40), (100, 50), (405, 133), (1199, 799)] {
+            XCTAssertEqual(pixel(out, x + 100, y + 60), pixel(base.image, x, y), "원본 픽셀은 그대로 옮겨져야 한다")
+        }
+        XCTAssertEqual(pixel(out, 1000, 10), pixel(base.image, 1199, 0), "넓어진 곳은 가장자리 색")
+        state.annotations[0].translate(dx: 200, dy: 200)
+        XCTAssertEqual(renderer.canvasRect(for: state), renderer.fullRect)
+    }
+
+    func testStrokeAndEffectsDoNotGrowCanvas() {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        var state = EditState()
+        state.annotations = [
+            Annotation(kind: .rectangle, start: .zero, end: CGPoint(x: 1200, y: 800)),
+            Annotation(kind: .blur, start: CGPoint(x: -50, y: -50), end: CGPoint(x: 100, y: 100)),
+            Annotation(kind: .pixelate, start: CGPoint(x: 1100, y: 700), end: CGPoint(x: 1300, y: 900)),
+        ]
+        XCTAssertEqual(renderer.canvasRect(for: state), renderer.fullRect)
+    }
+
+    func testExpansionNeverRevealsCroppedContent() throws {
+        let renderer = Renderer(base: framed().image, scale: 1)
+        var state = EditState()
+        state.crop = CGRect(x: 220, y: 220, width: 160, height: 160) // 흰 부분만
+        state.annotations = [
+            Annotation(kind: .blur, start: CGPoint(x: 150, y: 150), end: CGPoint(x: 450, y: 450), level: 4),
+            Annotation(kind: .redact, start: CGPoint(x: 100, y: 100), end: CGPoint(x: 110, y: 110), color: .white),
+            Annotation(kind: .redact, start: CGPoint(x: 490, y: 490), end: CGPoint(x: 500, y: 500), color: .white),
+        ]
+        let out = try XCTUnwrap(renderer.export(state))
+        XCTAssertEqual([out.width, out.height], [400, 400])
+        for y in stride(from: 0, to: 400, by: 7) {
+            for x in stride(from: 0, to: 400, by: 7) { XCTAssertGreaterThan(pixel(out, x, y).redComponent, 0.99) }
+        }
+    }
+
+    func testCropWinsOverAnnotationsItCuts() {
+        let e = editor(framed())
+        key(e, 15)
+        drag(e, 50, 50, 300, 300)
+        key(e, 8)
+        drag(e, 100, 100, 400, 400)
+        key(e, 36)
+        XCTAssertEqual(e.model.visibleRect, CGRect(x: 100, y: 100, width: 300, height: 300))
+        e.canvas.resetCrop(nil)
+        XCTAssertEqual(e.model.visibleRect, e.model.renderer.fullRect)
+    }
+
+    func testPointerStaysPutWhileCanvasGrows() {
+        let e = editor()
+        let from = windowPoint(e, 50, 50), to = windowPoint(e, -30, -20)
+        send(e, .leftMouseDown, at: from)
+        for _ in 0..<4 {
+            send(e, .leftMouseDragged, at: to)
+            settle()
+        }
+        send(e, .leftMouseUp, at: to)
+        XCTAssertEqual(e.model.state.annotations[0].end, CGPoint(x: -60, y: -40))
+        settle()
+        XCTAssertLessThan(e.model.visibleRect.minX, -59)
+        // 넓어진 뒤에도 화면 위치와 이미지 좌표가 맞아야 한다.
+        key(e, 7)
+        drag(e, 0, 0, 20, 20)
+        XCTAssertEqual(e.model.state.annotations[1].start, e.model.visibleRect.origin)
+    }
+
+    func testTransparentEdgeStaysTransparent() throws {
+        let ctx = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(.white)
+        ctx.fill(CGRect(x: 20, y: 20, width: 60, height: 60))
+        var state = EditState()
+        state.annotations = [Annotation(kind: .redact, start: CGPoint(x: 90, y: 90), end: CGPoint(x: 150, y: 150))]
+        let out = try XCTUnwrap(Renderer(base: ctx.makeImage()!, scale: 1).export(state))
+        XCTAssertEqual(pixel(out, 140, 10).alphaComponent, 0)
+    }
+
+    // MARK: 여러 개 선택
+
+    private func threeBoxes() -> EditorWindowController {
+        let e = editor()
+        key(e, 7)
+        for x in [50, 150, 250] as [CGFloat] { drag(e, x, 50, x + 40, 90) }
+        key(e, 9)
+        return e
+    }
+
+    func testMarqueeAndShiftClick() {
+        let e = threeBoxes()
+        let ids = e.model.state.annotations.map(\.id)
+        drag(e, 30, 30, 170, 110)
+        XCTAssertEqual(e.model.selection, [ids[0], ids[1]])
+        drag(e, 270, 70, 270, 70, flags: .shift)
+        XCTAssertEqual(e.model.selection, Set(ids))
+        drag(e, 70, 70, 70, 70, flags: .shift)
+        XCTAssertEqual(e.model.selection, [ids[1], ids[2]])
+        drag(e, 170, 70, 170, 70)
+        XCTAssertEqual(e.model.selection, [ids[1]], "움직이지 않고 누르면 그것만 남는다")
+        drag(e, 400, 200, 400, 200)
+        XCTAssertTrue(e.model.selection.isEmpty)
+    }
+
+    func testGroupEditsAreOneUndoStep() {
+        let e = threeBoxes()
+        let before = e.model.state
+        e.canvas.selectAll(nil)
+        XCTAssertEqual(e.model.selection.count, 3)
+        drag(e, 70, 70, 80, 90)
+        XCTAssertEqual(e.model.selection.count, 3)
+        XCTAssertEqual(e.model.state.annotations.map(\.start.x), [120, 320, 520])
+        XCTAssertEqual(e.model.state.annotations.map(\.start.y), [140, 140, 140])
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state, before)
+        key(e, 21)
+        XCTAssertEqual(Set(e.model.state.annotations.map(\.color)), [.green])
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state, before)
+        key(e, 51)
+        XCTAssertTrue(e.model.state.annotations.isEmpty)
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state, before)
+    }
+
+    func testMarqueeInsideHollowShapeDoesNotSelectIt() {
+        let e = editor()
+        key(e, 15)
+        drag(e, 50, 50, 300, 300)
+        key(e, 9)
+        drag(e, 100, 100, 200, 200)
+        XCTAssertTrue(e.model.selection.isEmpty)
+        drag(e, 30, 100, 60, 200)
+        XCTAssertEqual(e.model.selection.count, 1)
+    }
+
+    // MARK: 내용에 맞춤
+
+    func testFitShrinksAndGrowsToContent() {
+        let renderer = Renderer(base: framed().image, scale: 1)
+        let content = CGRect(x: 200, y: 200, width: 200, height: 200)
+        for loose in [CGRect(x: 150, y: 170, width: 300, height: 260), // 넉넉하게
+                      CGRect(x: 150, y: 170, width: 230, height: 260)] { // 오른쪽이 내용을 가로지름
+            XCTAssertEqual(renderer.fit(loose, state: EditState(), composite: false), content)
+        }
+        XCTAssertNil(renderer.fit(CGRect(x: 10, y: 10, width: 100, height: 100), state: EditState(), composite: false))
+    }
+
+    func testFitDoesNotStopBetweenLetters() throws {
+        let ctx = CGContext(data: nil, width: 600, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(.white)
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 200))
+        ctx.setFillColor(.black)
+        // 폭 10, 틈 2 인 "글자" 열 개와 틈 12 뒤의 다음 "단어"
+        for i in 0..<10 { ctx.fill(CGRect(x: 200 + i * 12, y: 80, width: 10, height: 40)) }
+        ctx.fill(CGRect(x: 330, y: 80, width: 100, height: 40))
+        let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
+        for right in [295, 296, 299] { // 글자를 가로지르거나 틈에서 끝나는 경우
+            let loose = CGRect(x: 180, y: 60, width: right - 180, height: 80)
+            XCTAssertEqual(renderer.fit(loose, state: EditState(), composite: false), CGRect(x: 200, y: 80, width: 118, height: 40))
+        }
+    }
+
+    func testFitCropAndAnnotation() {
+        let e = editor(framed())
+        key(e, 7)
+        drag(e, 150, 170, 450, 430)
+        key(e, 3)
+        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 198, y: 198, width: 204, height: 204))
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 150, y: 170, width: 300, height: 260))
+        e.canvas.undo(nil)
+        key(e, 8)
+        drag(e, 150, 170, 450, 430)
+        key(e, 3)
+        XCTAssertEqual(e.model.pendingCrop, CGRect(x: 192, y: 192, width: 216, height: 216))
+    }
+
+    func testSnapshotNewFeatures() throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
+        func snap(_ e: EditorWindowController, _ name: String) throws {
+            settle()
+            let view = e.window!.contentView!
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+        }
+        let e = editor()
+        drag(e, 640, 250, 400, 180)
+        settle()
+        key(e, 15); drag(e, 20, 85, 300, 135); key(e, 3)
+        key(e, 7); drag(e, 20, 170, 120, 200)
+        e.canvas.selectAll(nil)
+        try snap(e, "expanded-multi.png")
+        key(e, 53); key(e, 8); drag(e, 5, 5, 560, 160); key(e, 3)
+        try snap(e, "fit-crop.png")
     }
 
     /// INKOVER_SNAPSHOT 에 폴더를 주면 눈으로 볼 결과 이미지를 남긴다.
