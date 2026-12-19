@@ -1,0 +1,66 @@
+import InkoverCore
+
+enum Tool: Hashable, CaseIterable {
+    case select
+    case draw(Annotation.Kind)
+
+    static let allCases: [Tool] = [.select] + Annotation.Kind.allCases.map(Tool.draw)
+
+    /// 한글 입력 상태에서도 동작하도록 글자가 아니라 키 위치(ANSI)로 구분한다.
+    var key: (code: UInt16, label: String) {
+        switch self {
+        case .select: return (9, "V")
+        case .draw(let kind):
+            switch kind {
+            case .arrow: return (0, "A")
+            case .line: return (37, "L")
+            case .rectangle: return (15, "R")
+            case .ellipse: return (31, "O")
+            case .text: return (17, "T")
+            case .highlight: return (4, "H")
+            case .number: return (8, "C")
+            case .pixelate: return (35, "P")
+            case .blur: return (11, "B")
+            case .redact: return (7, "X")
+            }
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .select: return "선택·자르기"
+        case .draw(let kind):
+            switch kind {
+            case .arrow: return "화살표"
+            case .line: return "선"
+            case .rectangle: return "사각형"
+            case .ellipse: return "원"
+            case .text: return "텍스트"
+            case .highlight: return "형광펜"
+            case .number: return "번호"
+            case .pixelate: return "픽셀화"
+            case .blur: return "블러"
+            case .redact: return "단색으로 가리기"
+            }
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .draw(let kind):
+            switch kind {
+            case .arrow: return "arrow.up.right"
+            case .line: return "line.diagonal"
+            case .rectangle: return "rectangle"
+            case .ellipse: return "circle"
+            case .text: return "textformat"
+            case .highlight: return "highlighter"
+            case .number: return "1.circle"
+            case .pixelate: return "squareshape.split.3x3"
+            case .blur: return "drop"
+            case .redact: return "rectangle.fill"
+            }
+        }
+    }
+}

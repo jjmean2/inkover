@@ -4,6 +4,7 @@ import SwiftUI
 struct ToolbarView: View {
     @ObservedObject var model: EditorModel
     let choose: (Tool) -> Void
+    let crop: () -> Void
     let fit: () -> Void
     let save: () -> Void
     let copy: () -> Void
@@ -25,23 +26,23 @@ struct ToolbarView: View {
             }
             Divider().frame(height: 20)
             HStack(spacing: 5) {
-                ForEach(InkColor.allCases, id: \.self) { color in
-                    Button { model.setColor(color) } label: {
-                        Circle().fill(Color(nsColor: color.nsColor))
+                ForEach(Array(InkColor.presets.enumerated()), id: \.offset) { index, preset in
+                    Button { model.setColor(preset.color) } label: {
+                        Circle().fill(Color(nsColor: preset.color.nsColor))
                             .overlay(Circle().strokeBorder(.gray.opacity(0.5)))
                             .frame(width: 16, height: 16)
                             .padding(3)
-                            .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: model.color == color ? 2 : 0))
+                            .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: model.style.color == preset.color ? 2 : 0))
                     }
-                    .help("\(color.name) (\(color.rawValue + 1))")
-                    .accessibilityLabel(color.name)
+                    .help("\(preset.name) (\(index + 1))")
+                    .accessibilityLabel(preset.name)
                 }
             }
             Divider().frame(height: 20)
             HStack(spacing: 2) {
-                ForEach(0..<Annotation.levelCount, id: \.self) { level in
-                    Button { model.setLevel(level) } label: {
-                        Circle().fill(model.level == level ? Color.accentColor : Color.secondary)
+                ForEach(0...Int(Style.sizes.upperBound), id: \.self) { level in
+                    Button { model.setSize(CGFloat(level)) } label: {
+                        Circle().fill(Int(model.style.size.rounded()) == level ? Color.accentColor : Color.secondary)
                             .frame(width: CGFloat(5 + level * 3), height: CGFloat(5 + level * 3))
                             .frame(width: 20, height: 26)
                             .contentShape(Rectangle())
@@ -51,11 +52,11 @@ struct ToolbarView: View {
                 }
             }
             Spacer(minLength: 8)
-            if model.pendingCrop != nil {
-                Text("↩ 자르기").font(.callout).foregroundStyle(.secondary).fixedSize()
+            if model.region != nil {
+                Button("자르기", action: crop).buttonStyle(.bordered).help("영역만 남기기 (↩)")
             }
             if model.canFit {
-                Button("맞춤", action: fit).buttonStyle(.bordered).help("영역을 내용에 맞추기 (F)")
+                Button("맞춤", action: fit).buttonStyle(.bordered).help("영역을 내용에 맞추기 (\(model.region == nil ? "F" : "A"))")
             }
             Button("저장", action: save).buttonStyle(.bordered).help("PNG 로 저장 (⌘S)")
             Button("복사", action: copy).buttonStyle(.borderedProminent).help("이미지 복사 (⌘C)")

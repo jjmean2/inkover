@@ -1,74 +1,5 @@
-import AppKit
 import InkoverCore
-
-enum Tool: Hashable, CaseIterable {
-    case select
-    case draw(Annotation.Kind)
-    case crop
-
-    static let allCases: [Tool] = [.select] + Annotation.Kind.allCases.map(Tool.draw) + [.crop]
-
-    /// 한글 입력 상태에서도 동작하도록 글자가 아니라 키 위치(ANSI)로 구분한다.
-    var key: (code: UInt16, label: String) {
-        switch self {
-        case .select: return (9, "V")
-        case .crop: return (8, "C")
-        case .draw(let kind):
-            switch kind {
-            case .arrow: return (0, "A")
-            case .line: return (37, "L")
-            case .rectangle: return (15, "R")
-            case .ellipse: return (31, "O")
-            case .text: return (17, "T")
-            case .highlight: return (4, "H")
-            case .number: return (45, "N")
-            case .pixelate: return (35, "P")
-            case .blur: return (11, "B")
-            case .redact: return (7, "X")
-            }
-        }
-    }
-
-    var name: String {
-        switch self {
-        case .select: return "선택"
-        case .crop: return "자르기"
-        case .draw(let kind):
-            switch kind {
-            case .arrow: return "화살표"
-            case .line: return "선"
-            case .rectangle: return "사각형"
-            case .ellipse: return "원"
-            case .text: return "텍스트"
-            case .highlight: return "형광펜"
-            case .number: return "번호"
-            case .pixelate: return "픽셀화"
-            case .blur: return "블러"
-            case .redact: return "단색으로 가리기"
-            }
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .select: return "cursorarrow"
-        case .crop: return "crop"
-        case .draw(let kind):
-            switch kind {
-            case .arrow: return "arrow.up.right"
-            case .line: return "line.diagonal"
-            case .rectangle: return "rectangle"
-            case .ellipse: return "circle"
-            case .text: return "textformat"
-            case .highlight: return "highlighter"
-            case .number: return "1.circle"
-            case .pixelate: return "squareshape.split.3x3"
-            case .blur: return "drop"
-            case .redact: return "rectangle.fill"
-            }
-        }
-    }
-}
+import SwiftUI
 
 @MainActor
 final class EditorModel: ObservableObject {
@@ -77,12 +8,18 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var state = EditState()
     @Published var tool: Tool = .draw(.arrow) {
-        didSet { if tool != .crop { pendingCrop = nil } }
+        didSet { region = nil }
     }
-    @Published private(set) var color: InkColor = .red
-    @Published private(set) var level = 2
-    @Published var selection: Set<UUID> = []
-    @Published var pendingCrop: CGRect?
+    /// 새로 그릴 주석의 모양
+    @Published private(set) var style = Style()
+    // 영역과 주석은 동시에 선택되지 않는다.
+    @Published var selection: Set<Annotation.ID> = [] {
+        didSet { if !selection.isEmpty, region != nil { region = nil } }
+    }
+    /// 자르기·가리기·맞춤이 함께 쓰는 선택 영역
+    @Published var region: CGRect? {
+        didSet { if region != nil, !selection.isEmpty { selection = [] } }
+    }
 
     private var undoStack: [EditState] = []
     private var redoStack: [EditState] = []
@@ -121,7 +58,7 @@ final class EditorModel: ObservableObject {
         record(since: old)
     }
 
-    func update(_ id: UUID, _ change: (inout Annotation) -> Void) {
+    func update(_ id: Annotation.ID, _ change: (inout Annotation) -> Void) {
         updateLive { state in
             guard let i = state.annotations.firstIndex(where: { $0.id == id }) else { return }
             change(&state.annotations[i])
@@ -150,7 +87,7 @@ final class EditorModel: ObservableObject {
 
     private func restore(_ new: EditState) {
         state = new
-        pendingCrop = nil
+        region = nil
         selection = Set(selectedAll.map(\.id))
     }
 
@@ -161,16 +98,20 @@ final class EditorModel: ObservableObject {
     }
 
     func setColor(_ new: InkColor) {
-        color = new
-        changeSelected { $0.color = new }
+        style.color = new
+        changeSelected { $0.style.color = new }
     }
 
-    func setLevel(_ new: Int) {
-        level = min(max(new, 0), Annotation.levelCount - 1)
+    func setSize(_ new: CGFloat) {
+        style.size = min(max(new, Style.sizes.lowerBound), Style.sizes.upperBound)
         changeSelected {
-            $0.level = self.level
+            $0.style.size = self.style.size
             $0.isClipped = false
         }
+    }
+
+    func moveSelection(dx: CGFloat, dy: CGFloat) {
+        changeSelected { $0.translate(dx: dx, dy: dy) }
     }
 
     private func changeSelected(_ change: (inout Annotation) -> Void) {
@@ -181,14 +122,11 @@ final class EditorModel: ObservableObject {
 
     func select(_ a: Annotation?) {
         selection = a.map { [$0.id] } ?? []
-        if let a {
-            color = a.color
-            level = a.level
-        }
+        if let a { style = a.style }
     }
 
     /// 선택 상자에 닿은 주석. 잘려서 안 보이는 것은 뺀다.
-    func touching(_ box: CGRect) -> Set<UUID> {
+    func touching(_ box: CGRect) -> Set<Annotation.ID> {
         let visible = box.intersection(visibleRect)
         guard !visible.isNull else { return [] }
         return Set(state.annotations.filter { $0.touches(visible, scale: scale) }.map(\.id))
@@ -201,8 +139,7 @@ final class EditorModel: ObservableObject {
 
     func hit(_ p: CGPoint) -> Annotation? {
         // 화면에서 위에 보이는 것부터 찾는다. 픽셀화·블러는 항상 아래에 그려진다.
-        let isEffect = { (a: Annotation) in a.kind == .pixelate || a.kind == .blur }
-        let ordered = state.annotations.filter(isEffect) + state.annotations.filter { !isEffect($0) }
+        let ordered = state.annotations.filter(\.kind.isPixelEffect) + state.annotations.filter { !$0.kind.isPixelEffect }
         guard !ordered.isEmpty else { return nil }
         let visible = visibleRect
         // 잘려서 안 보이는 주석은 잡히지 않게 한다.
@@ -210,19 +147,29 @@ final class EditorModel: ObservableObject {
     }
 
     var nextNumber: Int {
-        (state.annotations.filter { $0.kind == .number }.map(\.number).max() ?? 0) + 1
+        (state.annotations.compactMap(\.number).max() ?? 0) + 1
     }
 
-    func applyCrop() {
-        guard let rect = pendingCrop else { return }
+    // MARK: 영역 명령
+
+    func cropToRegion() {
+        guard let rect = region else { return }
         edit { state in
             state.crop = rect
             for i in state.annotations.indices {
                 state.annotations[i].isClipped = !rect.contains(state.annotations[i].paintBounds(scale: scale))
             }
         }
-        pendingCrop = nil
         tool = .select
+    }
+
+    /// 블러·픽셀화·단색으로 영역을 덮는다.
+    func cover(with kind: Annotation.Kind) {
+        guard let rect = region else { return }
+        let a = Annotation(kind, Span(rect), style: style)
+        edit { $0.annotations.append(a) }
+        tool = .select
+        selection = [a.id]
     }
 
     func resetCrop() {
@@ -234,9 +181,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: 내용에 맞춤
 
-    /// 자르기 영역이나 하나만 선택한 사각형 계열 주석을 맞출 수 있다.
+    /// 선택 영역이나 하나만 선택한 사각형 계열 주석을 맞출 수 있다.
     var canFit: Bool {
-        if pendingCrop != nil { return true }
+        if region != nil { return true }
         switch selected?.kind {
         case .rectangle, .highlight, .pixelate, .blur, .redact: return true
         default: return false
@@ -246,23 +193,21 @@ final class EditorModel: ObservableObject {
     /// 맞출 내용을 찾지 못하면 false
     func fitToContent() -> Bool {
         guard canFit else { return false }
-        if let crop = pendingCrop {
-            guard let r = renderer.fit(crop, state: state, composite: true, padding: 8 * scale) else { return false }
-            pendingCrop = r.integral.intersection(visibleRect)
+        if let region {
+            guard let r = renderer.fit(region, state: state, composite: true, padding: 8 * scale) else { return false }
+            self.region = r.integral.intersection(visibleRect)
             return true
         }
-        guard let a = selected else { return false }
+        guard let a = selected, let span = a.span else { return false }
         // 테두리는 내용에 닿지 않게, 가리기는 글자 가장자리까지 덮이게 여유를 둔다.
-        let stroke = a.kind == .rectangle ? a.lineWidth(scale: scale) : 0
+        let stroke = a.kind == .rectangle ? a.style.lineWidth(scale: scale) : 0
         let padding = stroke > 0 ? stroke + 4 * scale : 2 * scale
-        guard let r = renderer.fit(a.rect, state: state, composite: false, padding: padding, minimum: stroke)
+        guard let r = renderer.fit(span.rect, state: state, composite: false, padding: padding, minimum: stroke)
         else { return false }
         let box = r.insetBy(dx: stroke / 2, dy: stroke / 2)
-        edit { state in
-            guard let i = state.annotations.firstIndex(where: { $0.id == a.id }) else { return }
-            state.annotations[i].start = box.origin
-            state.annotations[i].end = CGPoint(x: box.maxX, y: box.maxY)
-            state.annotations[i].isClipped = false
+        changeSelected {
+            $0.span = Span(box)
+            $0.isClipped = false
         }
         return true
     }

@@ -46,6 +46,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let toolbar = NSHostingView(rootView: ToolbarView(
             model: model,
             choose: { [weak self] in self?.canvas.choose($0) },
+            crop: { [weak self] in self?.canvas.cropToRegion() },
             fit: { [weak self] in self?.canvas.fitToContent() },
             save: { [weak self] in self?.saveDocument(nil) },
             copy: { [weak self] in self?.canvas.copy(nil) }))

@@ -95,8 +95,8 @@ final class InkoverTests: XCTestCase {
     func testDrawUndoRedoDelete() {
         let e = editor()
         drag(e, 50, 50, 200, 150)
-        XCTAssertEqual(e.model.state.annotations.first?.start, CGPoint(x: 100, y: 100))
-        XCTAssertEqual(e.model.state.annotations.first?.end, CGPoint(x: 400, y: 300))
+        XCTAssertEqual(e.model.state.annotations.first?.span?.start, CGPoint(x: 100, y: 100))
+        XCTAssertEqual(e.model.state.annotations.first?.span?.end, CGPoint(x: 400, y: 300))
         e.canvas.undo(nil)
         XCTAssertTrue(e.model.state.annotations.isEmpty)
         e.canvas.redo(nil)
@@ -130,21 +130,21 @@ final class InkoverTests: XCTestCase {
         drag(e, 50, 50, 150, 120)
         drag(e, 150, 120, 200, 180) // 방금 그린 것의 끝점 손잡이
         XCTAssertEqual(e.model.state.annotations.count, 1)
-        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 100, y: 100, width: 300, height: 260))
+        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 100, y: 100, width: 300, height: 260))
         key(e, 9)
         drag(e, 120, 50, 130, 60) // 윗변을 잡아 옮기기
-        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 120, y: 120, width: 300, height: 260))
+        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 120, y: 120, width: 300, height: 260))
     }
 
     func testShiftMakesSquareAndStraightLine() {
         let e = editor()
         key(e, 15)
         drag(e, 50, 50, 150, 90, flags: .shift)
-        let r = e.model.state.annotations[0].rect
+        let r = e.model.state.annotations[0].span!.rect
         XCTAssertEqual(r.width, r.height)
         key(e, 37)
         drag(e, 250, 50, 350, 60, flags: .shift)
-        XCTAssertEqual(e.model.state.annotations[1].end.y, 100, accuracy: 0.001)
+        XCTAssertEqual(e.model.state.annotations[1].span!.end.y, 100, accuracy: 0.001)
     }
 
     func testTextEditing() {
@@ -180,14 +180,14 @@ final class InkoverTests: XCTestCase {
 
     func testNumbersIncrease() {
         let e = editor()
-        key(e, 45)
+        key(e, 8)
         for x in [50, 100, 150] as [CGFloat] { drag(e, x, 50, x, 50) }
         XCTAssertEqual(e.model.state.annotations.map(\.number), [1, 2, 3])
     }
 
     func testCropAndUndo() throws {
         let e = editor()
-        key(e, 8)
+        key(e, 9)
         drag(e, 100, 50, 300, 200)
         key(e, 36)
         var out = try XCTUnwrap(e.model.exportImage())
@@ -196,7 +196,7 @@ final class InkoverTests: XCTestCase {
         // 자른 뒤에 그린 위치도 원본 좌표와 맞아야 한다.
         key(e, 7)
         drag(e, 10, 10, 50, 50)
-        XCTAssertEqual(e.model.state.annotations[0].start, CGPoint(x: 220, y: 120))
+        XCTAssertEqual(e.model.state.annotations[0].span!.start, CGPoint(x: 220, y: 120))
         e.canvas.undo(nil)
         e.canvas.undo(nil)
         out = try XCTUnwrap(e.model.exportImage())
@@ -205,7 +205,7 @@ final class InkoverTests: XCTestCase {
 
     func testRedactIsFullyOpaque() throws {
         var state = EditState()
-        state.annotations = [Annotation(kind: .redact, start: CGPoint(x: 20.4, y: 20.6), end: CGPoint(x: 500.3, y: 90.2), color: .black)]
+        state.annotations = [Annotation(.redact, Span(CGPoint(x: 20.4, y: 20.6), CGPoint(x: 500.3, y: 90.2)), style: Style(color: .black))]
         let out = try XCTUnwrap(Renderer(base: sample().image, scale: 2).export(state))
         let first = pixel(out, 20, 20)
         for y in 20..<91 { for x in stride(from: 20, to: 501, by: 5) { XCTAssertEqual(pixel(out, x, y), first) } }
@@ -219,7 +219,7 @@ final class InkoverTests: XCTestCase {
             ctx.setFillColor(background.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 200))
             var state = EditState()
-            state.annotations = [Annotation(kind: .highlight, start: CGPoint(x: 100, y: 50), end: CGPoint(x: 500, y: 150), color: .yellow)]
+            state.annotations = [Annotation(.highlight, Span(CGPoint(x: 100, y: 50), CGPoint(x: 500, y: 150)), style: Style(color: .yellow))]
             let out = try XCTUnwrap(Renderer(base: ctx.makeImage()!, scale: scale).export(state))
             let a = pixel(out, 10, 10), b = pixel(out, 300, 100)
             let difference = abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent)
@@ -231,7 +231,7 @@ final class InkoverTests: XCTestCase {
         let base = sample()
         for kind in [Annotation.Kind.pixelate, .blur] {
             var state = EditState()
-            state.annotations = [Annotation(kind: kind, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 500, y: 90))]
+            state.annotations = [Annotation(kind, Span(CGPoint(x: 20, y: 20), CGPoint(x: 500, y: 90)))]
             let out = try XCTUnwrap(Renderer(base: base.image, scale: 2).export(state))
             let a = NSBitmapImageRep(cgImage: base.image), b = NSBitmapImageRep(cgImage: out)
             var inside = 0, outside = 0
@@ -263,7 +263,7 @@ final class InkoverTests: XCTestCase {
         let base = sample()
         let renderer = Renderer(base: base.image, scale: 2)
         var state = EditState()
-        state.annotations = [Annotation(kind: .redact, start: CGPoint(x: -100, y: -60), end: CGPoint(x: 50, y: 20))]
+        state.annotations = [Annotation(.redact, Span(CGPoint(x: -100, y: -60), CGPoint(x: 50, y: 20)))]
         XCTAssertEqual(renderer.canvasRect(for: state), CGRect(x: -100, y: -60, width: 1300, height: 860))
         let out = try XCTUnwrap(renderer.export(state))
         XCTAssertEqual([out.width, out.height], [1300, 860])
@@ -279,9 +279,9 @@ final class InkoverTests: XCTestCase {
         let renderer = Renderer(base: sample().image, scale: 2)
         var state = EditState()
         state.annotations = [
-            Annotation(kind: .rectangle, start: .zero, end: CGPoint(x: 1200, y: 800)),
-            Annotation(kind: .blur, start: CGPoint(x: -50, y: -50), end: CGPoint(x: 100, y: 100)),
-            Annotation(kind: .pixelate, start: CGPoint(x: 1100, y: 700), end: CGPoint(x: 1300, y: 900)),
+            Annotation(.rectangle, Span(.zero, CGPoint(x: 1200, y: 800))),
+            Annotation(.blur, Span(CGPoint(x: -50, y: -50), CGPoint(x: 100, y: 100))),
+            Annotation(.pixelate, Span(CGPoint(x: 1100, y: 700), CGPoint(x: 1300, y: 900))),
         ]
         XCTAssertEqual(renderer.canvasRect(for: state), renderer.fullRect)
     }
@@ -291,9 +291,9 @@ final class InkoverTests: XCTestCase {
         var state = EditState()
         state.crop = CGRect(x: 220, y: 220, width: 160, height: 160) // 흰 부분만
         state.annotations = [
-            Annotation(kind: .blur, start: CGPoint(x: 150, y: 150), end: CGPoint(x: 450, y: 450), level: 4),
-            Annotation(kind: .redact, start: CGPoint(x: 100, y: 100), end: CGPoint(x: 110, y: 110), color: .white),
-            Annotation(kind: .redact, start: CGPoint(x: 490, y: 490), end: CGPoint(x: 500, y: 500), color: .white),
+            Annotation(.blur, Span(CGPoint(x: 150, y: 150), CGPoint(x: 450, y: 450)), style: Style(size: 4)),
+            Annotation(.redact, Span(CGPoint(x: 100, y: 100), CGPoint(x: 110, y: 110)), style: Style(color: .white)),
+            Annotation(.redact, Span(CGPoint(x: 490, y: 490), CGPoint(x: 500, y: 500)), style: Style(color: .white)),
         ]
         let out = try XCTUnwrap(renderer.export(state))
         XCTAssertEqual([out.width, out.height], [400, 400])
@@ -306,7 +306,7 @@ final class InkoverTests: XCTestCase {
         let e = editor(framed())
         key(e, 15)
         drag(e, 50, 50, 300, 300)
-        key(e, 8)
+        key(e, 9)
         drag(e, 100, 100, 400, 400)
         key(e, 36)
         XCTAssertEqual(e.model.visibleRect, CGRect(x: 100, y: 100, width: 300, height: 300))
@@ -323,13 +323,13 @@ final class InkoverTests: XCTestCase {
             settle()
         }
         send(e, .leftMouseUp, at: to)
-        XCTAssertEqual(e.model.state.annotations[0].end, CGPoint(x: -60, y: -40))
+        XCTAssertEqual(e.model.state.annotations[0].span!.end, CGPoint(x: -60, y: -40))
         settle()
         XCTAssertLessThan(e.model.visibleRect.minX, -59)
         // 넓어진 뒤에도 화면 위치와 이미지 좌표가 맞아야 한다.
         key(e, 7)
         drag(e, 0, 0, 20, 20)
-        XCTAssertEqual(e.model.state.annotations[1].start, e.model.visibleRect.origin)
+        XCTAssertEqual(e.model.state.annotations[1].span!.start, e.model.visibleRect.origin)
     }
 
     /// 큰 스크린샷은 축소된 채로 열린다.
@@ -343,21 +343,21 @@ final class InkoverTests: XCTestCase {
             settle()
         }
         send(e, .leftMouseUp, at: to)
-        let end = e.model.state.annotations[0].end
+        let end = e.model.state.annotations[0].span!.end
         XCTAssertEqual(end.x, -60, accuracy: 0.01)
         XCTAssertEqual(end.y, -40, accuracy: 0.01)
         settle()
         key(e, 7)
         drag(e, 0, 0, 100, 100)
-        XCTAssertEqual(e.model.state.annotations[1].start.x, e.model.visibleRect.minX, accuracy: 0.01)
-        XCTAssertEqual(e.model.state.annotations[1].start.y, e.model.visibleRect.minY, accuracy: 0.01)
+        XCTAssertEqual(e.model.state.annotations[1].span!.start.x, e.model.visibleRect.minX, accuracy: 0.01)
+        XCTAssertEqual(e.model.state.annotations[1].span!.start.y, e.model.visibleRect.minY, accuracy: 0.01)
     }
 
     func testCroppedOutAnnotationIsNotClickable() {
         let e = editor(framed())
         key(e, 7)
         drag(e, 80, 80, 95, 95)
-        key(e, 8)
+        key(e, 9)
         drag(e, 100, 100, 400, 400)
         key(e, 36)
         XCTAssertNil(e.model.hit(CGPoint(x: 90, y: 90)))
@@ -379,7 +379,7 @@ final class InkoverTests: XCTestCase {
         ctx.setFillColor(.white)
         ctx.fill(CGRect(x: 20, y: 20, width: 60, height: 60))
         var state = EditState()
-        state.annotations = [Annotation(kind: .redact, start: CGPoint(x: 90, y: 90), end: CGPoint(x: 150, y: 150))]
+        state.annotations = [Annotation(.redact, Span(CGPoint(x: 90, y: 90), CGPoint(x: 150, y: 150)))]
         let out = try XCTUnwrap(Renderer(base: ctx.makeImage()!, scale: 1).export(state))
         XCTAssertEqual(pixel(out, 140, 10).alphaComponent, 0)
     }
@@ -397,7 +397,7 @@ final class InkoverTests: XCTestCase {
     func testMarqueeAndShiftClick() {
         let e = threeBoxes()
         let ids = e.model.state.annotations.map(\.id)
-        drag(e, 30, 30, 170, 110)
+        drag(e, 30, 30, 170, 110, flags: .shift)
         XCTAssertEqual(e.model.selection, [ids[0], ids[1]])
         drag(e, 270, 70, 270, 70, flags: .shift)
         XCTAssertEqual(e.model.selection, Set(ids))
@@ -416,12 +416,12 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.selection.count, 3)
         drag(e, 70, 70, 80, 90)
         XCTAssertEqual(e.model.selection.count, 3)
-        XCTAssertEqual(e.model.state.annotations.map(\.start.x), [120, 320, 520])
-        XCTAssertEqual(e.model.state.annotations.map(\.start.y), [140, 140, 140])
+        XCTAssertEqual(e.model.state.annotations.map(\.span!.start.x), [120, 320, 520])
+        XCTAssertEqual(e.model.state.annotations.map(\.span!.start.y), [140, 140, 140])
         e.canvas.undo(nil)
         XCTAssertEqual(e.model.state, before)
         key(e, 21)
-        XCTAssertEqual(Set(e.model.state.annotations.map(\.color)), [.green])
+        XCTAssertEqual(Set(e.model.state.annotations.map(\.style.color)), [.green])
         e.canvas.undo(nil)
         XCTAssertEqual(e.model.state, before)
         key(e, 51)
@@ -435,10 +435,110 @@ final class InkoverTests: XCTestCase {
         key(e, 15)
         drag(e, 50, 50, 300, 300)
         key(e, 9)
-        drag(e, 100, 100, 200, 200)
+        drag(e, 100, 100, 200, 200, flags: .shift)
         XCTAssertTrue(e.model.selection.isEmpty)
-        drag(e, 30, 100, 60, 200)
+        drag(e, 30, 100, 60, 200, flags: .shift)
         XCTAssertEqual(e.model.selection.count, 1)
+    }
+
+    // MARK: 영역
+
+    func testDraggingEmptySpaceSelectsRegion() {
+        let e = threeBoxes()
+        drag(e, 70, 70, 70, 70)
+        XCTAssertEqual(e.model.selection.count, 1)
+        drag(e, 30, 30, 170, 110)
+        XCTAssertEqual(e.model.region, CGRect(x: 60, y: 60, width: 280, height: 160))
+        XCTAssertTrue(e.model.selection.isEmpty, "영역과 주석은 동시에 선택되지 않는다")
+        drag(e, 70, 70, 70, 70)
+        XCTAssertNil(e.model.region)
+        XCTAssertEqual(e.model.selection.count, 1)
+        drag(e, 30, 30, 170, 110)
+        key(e, 53)
+        XCTAssertNil(e.model.region)
+        XCTAssertEqual(e.model.state.annotations.count, 3)
+    }
+
+    func testRegionStaysInsideCanvas() {
+        let e = editor()
+        key(e, 9)
+        drag(e, 550, 350, 700, 500)
+        XCTAssertEqual(e.model.region, CGRect(x: 1100, y: 700, width: 100, height: 100))
+    }
+
+    func testCoveringRegionIsOneUndoStep() {
+        for (code, kind) in [(11, .blur), (35, .pixelate), (7, .redact)] as [(UInt16, Annotation.Kind)] {
+            let e = editor()
+            key(e, 9)
+            drag(e, 50, 50, 150, 100)
+            key(e, code)
+            XCTAssertEqual(e.model.state.annotations.map(\.kind), [kind])
+            XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 100, y: 100, width: 200, height: 100))
+            XCTAssertNil(e.model.region)
+            XCTAssertEqual(e.model.tool, .select)
+            e.canvas.undo(nil)
+            XCTAssertTrue(e.model.state.annotations.isEmpty)
+            XCTAssertFalse(e.model.canUndo)
+            key(e, code)
+            XCTAssertEqual(e.model.tool, .draw(kind), "영역이 없으면 도구를 고른다")
+        }
+    }
+
+    func testCommandBorrowsSelectTool() {
+        let e = editor()
+        drag(e, 50, 50, 150, 100, flags: .command)
+        XCTAssertNotNil(e.model.region)
+        XCTAssertTrue(e.model.state.annotations.isEmpty)
+        XCTAssertEqual(e.model.tool, .draw(.arrow))
+        drag(e, 200, 200, 300, 300)
+        XCTAssertNil(e.model.region, "그리기를 시작하면 영역은 사라진다")
+        XCTAssertEqual(e.model.state.annotations.count, 1)
+    }
+
+    func testKeysDependOnRegion() {
+        XCTAssertEqual(KeyMap.command(for: 0, shift: false, hasRegion: false), .choose(.draw(.arrow)))
+        XCTAssertEqual(KeyMap.command(for: 0, shift: false, hasRegion: true), .fit)
+        XCTAssertNil(KeyMap.command(for: 36, shift: false, hasRegion: false))
+        XCTAssertEqual(KeyMap.command(for: 36, shift: false, hasRegion: true), .crop)
+        XCTAssertEqual(KeyMap.command(for: 8, shift: false, hasRegion: false), .choose(.draw(.number)))
+        // 도구 키가 다른 명령에 가려지지 않아야 한다.
+        for tool in Tool.allCases { XCTAssertEqual(KeyMap.command(for: tool.key.code, shift: false, hasRegion: false), .choose(tool)) }
+    }
+
+    // MARK: 모양과 합성 순서
+
+    func testSizeIsContinuous() {
+        XCTAssertEqual((0...4).map { Style(size: CGFloat($0)).lineWidth(scale: 1) }, [2, 3, 4, 7, 11])
+        XCTAssertEqual(Style(size: 2.5).lineWidth(scale: 2), 11)
+        XCTAssertEqual(Style(size: 9).lineWidth(scale: 1), 11)
+        let e = editor()
+        e.model.setSize(-3)
+        XCTAssertEqual(e.model.style.size, 0)
+    }
+
+    func testTextOnColorIsReadable() {
+        XCTAssertEqual(InkColor.presets.filter { $0.color.contrasting == .black }.map(\.color), [.yellow, .white])
+    }
+
+    /// 나중에 추가한 블러도 다른 주석 아래에 놓인다.
+    func testPixelEffectsStayBelowShapes() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        let span = Span(CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        let box = Annotation(.redact, span, style: Style(color: .black))
+        for kind in [Annotation.Kind.blur, .pixelate] {
+            var state = EditState()
+            state.annotations = [box, Annotation(kind, span)]
+            let out = try XCTUnwrap(renderer.export(state))
+            for x in stride(from: 100, to: 300, by: 20) { XCTAssertLessThan(pixel(out, x, 150).redComponent, 0.15) }
+        }
+    }
+
+    func testRedactIgnoresTransparency() throws {
+        var state = EditState()
+        state.annotations = [Annotation(.redact, Span(CGPoint(x: 20, y: 20), CGPoint(x: 500, y: 90)),
+                                        style: Style(color: InkColor(red: 0, green: 0, blue: 0, alpha: 0.2)))]
+        let out = try XCTUnwrap(Renderer(base: sample().image, scale: 2).export(state))
+        for x in stride(from: 20, to: 500, by: 5) { XCTAssertEqual(pixel(out, x, 50).redComponent, 0, accuracy: 0.001) }
     }
 
     // MARK: 내용에 맞춤
@@ -470,7 +570,7 @@ final class InkoverTests: XCTestCase {
         // 테두리를 그려도 12px 옆의 다음 단어를 덮지 않는다.
         let e = editor(LoadedImage(image: ctx.makeImage()!, scale: 1))
         key(e, 15)
-        e.model.setLevel(3)
+        e.model.setSize(3)
         drag(e, 180, 60, 296, 140)
         key(e, 3)
         let painted = e.model.state.annotations[0].paintBounds(scale: 1)
@@ -484,14 +584,14 @@ final class InkoverTests: XCTestCase {
         key(e, 7)
         drag(e, 150, 170, 450, 430)
         key(e, 3)
-        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 198, y: 198, width: 204, height: 204))
+        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 198, y: 198, width: 204, height: 204))
         e.canvas.undo(nil)
-        XCTAssertEqual(e.model.state.annotations[0].rect, CGRect(x: 150, y: 170, width: 300, height: 260))
+        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 150, y: 170, width: 300, height: 260))
         e.canvas.undo(nil)
-        key(e, 8)
+        key(e, 9)
         drag(e, 150, 170, 450, 430)
-        key(e, 3)
-        XCTAssertEqual(e.model.pendingCrop, CGRect(x: 192, y: 192, width: 216, height: 216))
+        key(e, 0)
+        XCTAssertEqual(e.model.region, CGRect(x: 192, y: 192, width: 216, height: 216))
     }
 
     func testSnapshotNewFeatures() throws {
@@ -510,7 +610,7 @@ final class InkoverTests: XCTestCase {
         key(e, 7); drag(e, 20, 170, 120, 200)
         e.canvas.selectAll(nil)
         try snap(e, "expanded-multi.png")
-        key(e, 53); key(e, 8); drag(e, 5, 5, 560, 160); key(e, 3)
+        key(e, 53); key(e, 9); settle(); drag(e, 560, 160, 5, 5); key(e, 3)
         try snap(e, "fit-crop.png")
     }
 
@@ -527,7 +627,7 @@ final class InkoverTests: XCTestCase {
         key(e, 35); drag(e, 40, 130, 200, 158)
         key(e, 11); drag(e, 40, 170, 200, 198)
         key(e, 22); key(e, 7); drag(e, 40, 210, 200, 238)
-        key(e, 23); key(e, 45)
+        key(e, 23); key(e, 8)
         for x in [450, 490, 530] as [CGFloat] { drag(e, x, 60, x, 60) }
         key(e, 18); key(e, 17)
         mouse(e, .leftMouseDown, 400, 320)

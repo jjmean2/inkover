@@ -1,0 +1,49 @@
+import Foundation
+import InkoverCore
+
+/// 이미지 좌표로 바꾼 마우스 입력
+struct Pointer {
+    var point: CGPoint
+    var shift = false
+    var command = false
+    var clicks = 1
+}
+
+/// 마우스를 눌러서 뗄 때까지의 동작 하나.
+/// 드래그하는 동안은 상태만 바꾸고, 끝날 때 실행 취소에 한 번 기록한다.
+@MainActor
+protocol Gesture: AnyObject {
+    /// 화면에 보여 줄 주석 선택 상자
+    var marquee: CGRect? { get }
+    func drag(to p: Pointer)
+    func end()
+}
+
+extension Gesture {
+    var marquee: CGRect? { nil }
+    func end() {}
+}
+
+/// 동작이 캔버스에 부탁하는 일
+@MainActor
+protocol GestureHost: AnyObject {
+    var model: EditorModel { get }
+    /// 확대 배율과 관계없이 화면에서 같은 크기로 보이는 길이(이미지 좌표)
+    func screenLength(_ points: CGFloat) -> CGFloat
+    func beginText(_ a: Annotation, undoingTo old: EditState)
+}
+
+/// 누른 곳과 지금 도구에 맞는 동작을 시작한다.
+@MainActor
+func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
+    let model = host.model
+    if let a = model.selected,
+       let i = a.handles.firstIndex(where: {
+           hypot($0.position.x - p.point.x, $0.position.y - p.point.y) <= host.screenLength(8)
+       }) {
+        return HandleGesture(model, a, handle: i)
+    }
+    // 다른 도구를 쓰는 중에도 ⌘ 를 누르면 선택 도구처럼 동작한다.
+    guard !p.command, case .draw(let kind) = model.tool else { return startSelecting(p, in: host) }
+    return startDrawing(kind, p, in: host)
+}
