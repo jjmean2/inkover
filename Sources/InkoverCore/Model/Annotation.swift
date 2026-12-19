@@ -154,7 +154,7 @@ public struct Annotation: Identifiable, Equatable {
             return r.insetBy(dx: -side, dy: -side)
         case .line, .rectangle, .ellipse:
             return r.insetBy(dx: -width / 2, dy: -width / 2)
-        default:
+        case .highlight, .redact, .pixelate, .blur, .text, .number:
             return r
         }
     }
@@ -172,7 +172,7 @@ public struct Annotation: Identifiable, Equatable {
             }
         case .rectangle(let s), .ellipse(let s):
             return paintBounds(scale: scale).intersects(box) && !s.rect.contains(box)
-        default:
+        case .highlight, .redact, .pixelate, .blur, .text, .number:
             return bounds(scale: scale).intersects(box)
         }
     }
@@ -193,7 +193,7 @@ public struct Annotation: Identifiable, Equatable {
             }
             let inner = s.rect.insetBy(dx: tolerance, dy: tolerance)
             return inside(s.rect.insetBy(dx: -tolerance, dy: -tolerance)) && (inner.isNull || !inside(inner))
-        default:
+        case .highlight, .redact, .pixelate, .blur, .text, .number:
             return bounds(scale: scale).insetBy(dx: -3 * scale, dy: -3 * scale).contains(p)
         }
     }
@@ -233,7 +233,9 @@ public struct Annotation: Identifiable, Equatable {
         switch content {
         case .text(let text, let p): content = .text(text, at: moved(p))
         case .number(let number, let p): content = .number(number, at: moved(p))
-        default: span = span.map { Span(moved($0.start), moved($0.end)) }
+        case .arrow(let s), .line(let s), .rectangle(let s), .ellipse(let s),
+             .highlight(let s), .redact(let s), .pixelate(let s), .blur(let s):
+            span = Span(moved(s.start), moved(s.end))
         }
     }
 }
