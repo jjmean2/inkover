@@ -8,7 +8,10 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var state = EditState()
     @Published var tool: Tool = .draw(.arrow) {
-        didSet { region = nil }
+        didSet {
+            region = nil
+            if case .draw(let kind) = tool, kind.isCover { cover = kind }
+        }
     }
     /// 새로 그릴 주석의 모양
     @Published private(set) var style = Style()
@@ -16,6 +19,8 @@ final class EditorModel: ObservableObject {
     @Published var selection: Set<Annotation.ID> = [] {
         didSet { if !selection.isEmpty, region != nil { region = nil } }
     }
+    /// 마지막으로 쓴 가리기 종류
+    @Published private(set) var cover: Annotation.Kind = .blur
     /// 자르기·가리기·맞춤이 함께 쓰는 선택 영역
     @Published var region: CGRect? {
         didSet { if region != nil, !selection.isEmpty { selection = [] } }
@@ -24,6 +29,10 @@ final class EditorModel: ObservableObject {
     private var undoStack: [EditState] = []
     private var redoStack: [EditState] = []
     private var exported = EditState()
+    /// 슬라이더를 끄는 것처럼 이어지는 변경을 실행 취소 한 번으로 묶는 데 쓴다.
+    private var lastChange: (key: String, time: Date)?
+    /// 번호에 마지막으로 숫자를 친 때. 값이 안 바뀐 입력도 이어 치기로 본다.
+    private var lastDigit: (id: Annotation.ID, time: Date)?
 
     init(image: LoadedImage) {
         renderer = Renderer(base: image.image, scale: image.scale)
@@ -41,14 +50,25 @@ final class EditorModel: ObservableObject {
     /// 하나만 선택했을 때의 그 주석
     var selected: Annotation? { selection.count == 1 ? selectedAll.first : nil }
 
+    /// 속성 막대가 보여 줄 종류. 선택한 주석이 없으면 지금 도구를 따른다.
+    var activeKinds: Set<Annotation.Kind> {
+        if !selection.isEmpty { return Set(selectedAll.map(\.kind)) }
+        if case .draw(let kind) = tool { return [kind] }
+        return region == nil ? [] : [.redact]
+    }
+
     // MARK: 편집
 
     /// 실행 취소 기록 없이 바꾼다. 드래그 중에 쓰고, 끝나면 `record(since:)` 를 부른다.
     func updateLive(_ change: (inout EditState) -> Void) { change(&state) }
 
-    func record(since old: EditState) {
+    /// `key` 가 같은 변경이 1초 안에 이어지면 하나로 묶는다.
+    func record(since old: EditState, merging key: String? = nil) {
         guard old != state else { return }
-        undoStack.append(old)
+        let now = Date()
+        let continues = key != nil && lastChange?.key == key && now.timeIntervalSince(lastChange!.time) < 1 && canUndo
+        lastChange = key.map { ($0, now) }
+        if !continues { undoStack.append(old) }
         redoStack.removeAll()
     }
 
@@ -87,6 +107,7 @@ final class EditorModel: ObservableObject {
 
     private func restore(_ new: EditState) {
         state = new
+        lastChange = nil
         region = nil
         selection = Set(selectedAll.map(\.id))
     }
@@ -97,15 +118,23 @@ final class EditorModel: ObservableObject {
         selection = []
     }
 
+    /// 새로 그릴 모양을 바꾸고, 선택한 주석에도 적용한다.
+    func setStyle(merging key: String? = nil, _ change: (inout Style) -> Void) {
+        change(&style)
+        changeSelected(merging: key) { change(&$0.style) }
+    }
+
     func setColor(_ new: InkColor) {
-        style.color = new
-        changeSelected { $0.style.color = new }
+        // 색상 창은 받은 색을 조금 다른 값으로 되돌려 주기도 한다.
+        guard !new.isClose(to: style.color) || selectedAll.contains(where: { !new.isClose(to: $0.style.color) }) else { return }
+        setStyle(merging: "color") { $0.color = new }
     }
 
     func setSize(_ new: CGFloat) {
-        style.size = min(max(new, Style.sizes.lowerBound), Style.sizes.upperBound)
-        changeSelected {
-            $0.style.size = self.style.size
+        let size = min(max(new, Style.sizes.lowerBound), Style.sizes.upperBound)
+        style.size = size
+        changeSelected(merging: "size") {
+            $0.style.size = size
             $0.isClipped = false
         }
     }
@@ -114,10 +143,43 @@ final class EditorModel: ObservableObject {
         changeSelected { $0.translate(dx: dx, dy: dy) }
     }
 
-    private func changeSelected(_ change: (inout Annotation) -> Void) {
+    private func changeSelected(merging key: String? = nil, _ change: (inout Annotation) -> Void) {
         let old = state
         updateSelected(change)
-        record(since: old)
+        record(since: old, merging: key.map { key in "\(key) \(selection.map(\.uuidString).sorted())" })
+    }
+
+    func setSpotlightDim(_ dim: Int) {
+        let old = state
+        state.spotlightDim = min(max(dim, 1), 9)
+        record(since: old, merging: "dim")
+    }
+
+    /// 번호를 고르고 숫자를 치면 값이 바뀐다. 이어서 치면 두 자리까지 받는다.
+    func typeNumber(_ digit: Int) {
+        guard let a = selected, let number = a.number else { return }
+        let isContinuing = lastDigit?.id == a.id && Date().timeIntervalSince(lastDigit!.time) < 1
+        lastDigit = (a.id, Date())
+        let old = state
+        update(a.id) { $0.number = isContinuing && number < 10 ? number * 10 + digit : digit }
+        record(since: old, merging: "number \(a.id)")
+    }
+
+    /// 선택한 주석이 모두 가리기면 종류를 바꾼다.
+    func convertSelection(toCover kind: Annotation.Kind) {
+        cover = kind
+        changeSelected { $0.convert(toCover: kind) }
+    }
+
+    /// 선택한 주석의 사본을 맨 위에 놓고 사본을 선택한다. 실행 취소에는 기록하지 않는다.
+    func duplicateSelection(dx: CGFloat = 0, dy: CGFloat = 0) {
+        let copies = selectedAll.map { a in
+            var copy = a.duplicated()
+            if dx != 0 || dy != 0 { copy.translate(dx: dx, dy: dy) }
+            return copy
+        }
+        state.annotations += copies
+        selection = Set(copies.map(\.id))
     }
 
     func select(_ a: Annotation?) {
@@ -138,17 +200,16 @@ final class EditorModel: ObservableObject {
     }
 
     func hit(_ p: CGPoint) -> Annotation? {
-        // 화면에서 위에 보이는 것부터 찾는다. 픽셀화·블러는 항상 아래에 그려진다.
-        let ordered = state.annotations.filter(\.kind.isPixelEffect) + state.annotations.filter { !$0.kind.isPixelEffect }
+        // 화면에서 위에 보이는 것부터 찾는다. 픽셀 효과와 스포트라이트는 항상 아래에 그려진다.
+        let ordered = Annotation.Kind.Layer.allCases.flatMap { layer in state.annotations.filter { $0.kind.layer == layer } }
         guard !ordered.isEmpty else { return nil }
         let visible = visibleRect
         // 잘려서 안 보이는 주석은 잡히지 않게 한다.
         return ordered.last { $0.hitTest(p, scale: scale) && $0.paintBounds(scale: scale).intersects(visible) }
     }
 
-    var nextNumber: Int {
-        (state.annotations.compactMap(\.number).max() ?? 0) + 1
-    }
+    /// 마지막 번호의 다음 값
+    var nextNumber: Int { (state.annotations.last { $0.number != nil }?.number ?? 0) + 1 }
 
     // MARK: 영역 명령
 
@@ -168,6 +229,7 @@ final class EditorModel: ObservableObject {
         guard let rect = region else { return }
         let a = Annotation(kind, Span(rect), style: style)
         edit { $0.annotations.append(a) }
+        cover = kind
         tool = .select
         selection = [a.id]
     }
@@ -185,7 +247,7 @@ final class EditorModel: ObservableObject {
     var canFit: Bool {
         if region != nil { return true }
         switch selected?.kind {
-        case .rectangle, .highlight, .pixelate, .blur, .redact: return true
+        case .rectangle, .highlight, .spotlight, .pixelate, .blur, .redact: return true
         default: return false
         }
     }

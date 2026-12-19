@@ -1,7 +1,7 @@
 import Foundation
 import InkoverCore
 
-/// 주석을 누르면 고르거나 옮기고, 빈 곳을 끌면 영역을, ⇧ 와 함께 끌면 여러 주석을 고른다.
+/// 주석을 누르면 고르거나 옮기고, 빈 곳을 끌면 영역을, ⇧ 와 함께 끌면 여러 주석을 고른다. ⌥ 와 함께 주석을 끌면 복제한다.
 @MainActor
 func startSelecting(_ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model
@@ -10,6 +10,10 @@ func startSelecting(_ p: Pointer, in host: GestureHost) -> Gesture? {
         if p.shift { return MarqueeGesture(model, from: p.point) }
         model.selection = []
         return RegionGesture(model, from: p.point)
+    }
+    if p.option {
+        if !model.selection.contains(a.id) { model.select(a) }
+        return MoveGesture(model, from: p.point, duplicating: true)
     }
     if p.shift {
         model.selection.formSymmetricDifference([a.id])
@@ -33,17 +37,25 @@ final class MoveGesture: Gesture {
     private let old: EditState
     private var last: CGPoint
     private var selectingIfStill: Annotation?
+    /// 움직이기 시작할 때 사본을 만들어 그것을 옮긴다.
+    private var duplicating: Bool
 
     /// `old` 는 실행 취소로 돌아갈 상태. 방금 놓은 주석을 이어서 옮길 때는 놓기 전 상태를 준다.
-    init(_ model: EditorModel, from p: CGPoint, undoingTo old: EditState? = nil, selectingIfStill a: Annotation? = nil) {
+    init(_ model: EditorModel, from p: CGPoint, undoingTo old: EditState? = nil, selectingIfStill a: Annotation? = nil,
+         duplicating: Bool = false) {
         self.model = model
         self.old = old ?? model.state
         last = p
         selectingIfStill = a
+        self.duplicating = duplicating
     }
 
     func drag(to p: Pointer) {
         guard p.point != last else { return }
+        if duplicating {
+            model.duplicateSelection()
+            duplicating = false
+        }
         model.updateSelected { $0.translate(dx: p.point.x - last.x, dy: p.point.y - last.y) }
         last = p.point
         selectingIfStill = nil
@@ -60,19 +72,20 @@ final class HandleGesture: Gesture {
     private let model: EditorModel
     private let old: EditState
     private let id: Annotation.ID
-    private let index: Int
+    private let handle: Annotation.Handle
 
-    init(_ model: EditorModel, _ a: Annotation, handle index: Int) {
+    init(_ model: EditorModel, _ a: Annotation, _ handle: Annotation.Handle) {
         self.model = model
         old = model.state
         id = a.id
-        self.index = index
+        self.handle = handle
     }
 
     func drag(to p: Pointer) {
         model.update(id) { a in
-            let q = p.shift ? constrain(p.point, from: a.handles[index].anchor, kind: a.kind) : p.point
-            a.moveHandle(index, to: q)
+            var q = p.point
+            if p.shift, let anchor = handle.anchor { q = constrain(q, from: anchor, kind: a.kind) }
+            a.moveHandle(handle.role, to: q)
         }
     }
 
@@ -123,7 +136,7 @@ final class RegionGesture: Gesture {
 /// ⇧: 선은 45° 단위, 도형은 정사각형으로 맞춘다.
 func constrain(_ p: CGPoint, from o: CGPoint, kind: Annotation.Kind) -> CGPoint {
     let dx = p.x - o.x, dy = p.y - o.y
-    if kind == .arrow || kind == .line {
+    if kind.isLine {
         let angle = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
         let length = hypot(dx, dy)
         return CGPoint(x: o.x + cos(angle) * length, y: o.y + sin(angle) * length)

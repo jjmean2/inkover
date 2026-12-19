@@ -3,34 +3,59 @@ import AppKit
 /// 원본 위에 얹는 주석 그리기
 extension Renderer {
     func drawShape(_ a: Annotation, _ ctx: CGContext) {
-        let color = a.style.color.nsColor
+        let alpha = a.style.color.alpha
+        // 반투명한 색은 겹친 부분이 더 진해지지 않도록 한 장으로 그린 뒤 투명하게 한다.
+        // 형광펜은 아래 그림과 직접 섞어야 하고, 가리기는 언제나 불투명하다.
+        if alpha < 1, a.kind != .highlight, a.kind != .redact {
+            ctx.setAlpha(alpha)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            drawOpaque(a, ctx)
+            ctx.endTransparencyLayer()
+        } else {
+            drawOpaque(a, ctx)
+        }
+    }
+
+    private func drawOpaque(_ a: Annotation, _ ctx: CGContext) {
+        let color = a.style.color.nsColor.withAlphaComponent(1)
         let width = a.style.lineWidth(scale: scale)
         ctx.setStrokeColor(color.cgColor)
         ctx.setFillColor(color.cgColor)
         ctx.setLineWidth(width)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
+        // 둥근 끝이 틈을 선 굵기만큼 메우므로 틈을 더 넓게 둔다.
+        if a.style.isDashed, a.kind.canDash { ctx.setLineDash(phase: 0, lengths: [width * 1.5, width * 2.5]) }
 
         switch a.content {
         case .line(let s):
             ctx.strokeLineSegments(between: [s.start, s.end])
-        case .arrow(let s):
-            drawArrow(s, head: a.style.arrowHead(length: s.length, scale: scale), ctx)
+        case .arrow(let s, let bend):
+            let shape = ArrowShape(s, bend: bend, style: a.style, scale: scale)
+            if let shaft = shape.shaft {
+                ctx.addPath(shaft)
+                ctx.strokePath()
+            }
+            if !shape.head.isEmpty {
+                ctx.addLines(between: shape.head)
+                ctx.closePath()
+                ctx.fillPath()
+            }
+        case .freehand(let points):
+            drawFreehand(points, width, ctx)
         case .rectangle(let s):
             let r = s.rect
             let radius = min(width, r.width / 2, r.height / 2)
-            ctx.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            ctx.strokePath()
+            drawClosed(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil), a.style, ctx)
         case .ellipse(let s):
-            ctx.strokeEllipse(in: s.rect)
+            drawClosed(CGPath(ellipseIn: s.rect, transform: nil), a.style, ctx)
         case .highlight(let s):
             // 곱하기는 어두운 배경에서 보이지 않으므로 반대로 밝힌다.
             ctx.setBlendMode(isDark(s.rect) ? .screen : .multiply)
-            ctx.setFillColor(color.withAlphaComponent(0.5).cgColor)
+            ctx.setFillColor(color.withAlphaComponent(0.5 * a.style.color.alpha).cgColor)
             ctx.fill(s.rect)
         case .redact(let s):
-            // 경계가 반투명해지지 않도록 픽셀에 맞추고, 반투명한 색이어도 완전히 덮는다.
-            ctx.setFillColor(color.withAlphaComponent(1).cgColor)
+            // 경계가 반투명해지지 않도록 픽셀에 맞춘다.
             ctx.fill(s.rect.integral)
         case .number(let number, _):
             let r = a.bounds(scale: scale)
@@ -45,8 +70,8 @@ extension Renderer {
             drawText(NSAttributedString(string: text, attributes: [
                 .font: a.style.font(scale: scale), .foregroundColor: color,
             ]), at: origin, ctx)
-        case .pixelate, .blur:
-            break // PixelEffects 가 그린다.
+        case .pixelate, .blur, .spotlight:
+            break // 원본에 작용하는 종류라 Renderer 가 먼저 그린다.
         }
     }
 
@@ -63,21 +88,28 @@ extension Renderer {
         return gray < 128
     }
 
-    private func drawArrow(_ a: Span, head: CGFloat, _ ctx: CGContext) {
-        let length = a.length
-        guard length > 0 else { return }
-        let ux = (a.end.x - a.start.x) / length, uy = (a.end.y - a.start.y) / length
-        let half = head * 0.5
-        let neck = CGPoint(x: a.end.x - ux * head, y: a.end.y - uy * head)
-        if length > head {
-            let shaftEnd = CGPoint(x: neck.x + ux * head * 0.3, y: neck.y + uy * head * 0.3)
-            ctx.strokeLineSegments(between: [a.start, shaftEnd])
+    private func drawClosed(_ path: CGPath, _ style: Style, _ ctx: CGContext) {
+        if style.fill != .none {
+            ctx.saveGState()
+            ctx.setFillColor(style.color.nsColor.withAlphaComponent(style.fill == .solid ? 1 : 0.25).cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.restoreGState()
         }
-        ctx.move(to: a.end)
-        ctx.addLine(to: CGPoint(x: neck.x - uy * half, y: neck.y + ux * half))
-        ctx.addLine(to: CGPoint(x: neck.x + uy * half, y: neck.y - ux * half))
-        ctx.closePath()
-        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.strokePath()
+    }
+
+    /// 점 사이를 곡선으로 이어 손떨림을 줄인다. 점이 하나면 동그란 점을 찍는다.
+    private func drawFreehand(_ points: [CGPoint], _ width: CGFloat, _ ctx: CGContext) {
+        guard let first = points.first, let last = points.last else { return }
+        guard points.count > 1 else {
+            return ctx.fillEllipse(in: CGRect(x: first.x - width / 2, y: first.y - width / 2, width: width, height: width))
+        }
+        ctx.move(to: first)
+        for (a, b) in zip(points, points.dropFirst()).dropFirst() { ctx.addQuadCurve(to: (a + b) * 0.5, control: a) }
+        ctx.addLine(to: last)
+        ctx.strokePath()
     }
 
     private func drawText(_ text: NSAttributedString, at point: CGPoint, _ ctx: CGContext) {

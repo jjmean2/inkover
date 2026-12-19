@@ -35,18 +35,26 @@ public final class Renderer {
 
     // MARK: 영역
 
-    /// 결과 이미지의 범위. 자른 영역(없으면 원본)에서 시작해 밖으로 나간 주석만큼 넓힌다.
+    /// 결과 이미지의 범위. 자른 영역(없으면 원본)에서 시작해 주석이 밖으로 나간 쪽을 여백과 함께 넓힌다.
     public func canvasRect(for state: EditState) -> CGRect {
         let area = state.crop ?? fullRect
-        return state.annotations.reduce(area) { result, a in
-            // 픽셀화·블러는 원본에만 적용되고, 선 굵기만 살짝 걸친 것은 넘친 것으로 보지 않는다.
-            guard !a.kind.isPixelEffect, !a.isClipped,
-                  !area.insetBy(dx: -0.5, dy: -0.5).contains(a.bounds(scale: scale)) else { return result }
-            return result.union(a.paintBounds(scale: scale))
+        var left = area.minX, top = area.minY, right = area.maxX, bottom = area.maxY
+        let margin = Self.expansionMargin * scale
+        // 원본에 작용하는 종류는 영역을 넓히지 않는다.
+        for a in state.annotations where a.kind.layer == .shapes && !a.isClipped {
+            // 선 굵기만 살짝 걸친 쪽은 넘친 것으로 보지 않는다.
+            let b = a.bounds(scale: scale), paint = a.paintBounds(scale: scale)
+            if b.minX < area.minX - 0.5 { left = min(left, paint.minX - margin) }
+            if b.minY < area.minY - 0.5 { top = min(top, paint.minY - margin) }
+            if b.maxX > area.maxX + 0.5 { right = max(right, paint.maxX + margin) }
+            if b.maxY > area.maxY + 0.5 { bottom = max(bottom, paint.maxY + margin) }
         }
         // 소수점 오차 때문에 1px 더 넓어지지 않게 살짝 줄인 뒤 정수로 맞춘다.
-        .insetBy(dx: 0.01, dy: 0.01).integral
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top).insetBy(dx: 0.01, dy: 0.01).integral
     }
+
+    /// 넓어진 쪽에서 주석과 가장자리 사이에 두는 여백(포인트)
+    public static let expansionMargin: CGFloat = 8
 
     /// 원본 이미지가 보이는 범위. 잘라낸 부분은 작업 영역이 넓어져도 다시 드러나면 안 된다.
     private func sourceRect(for state: EditState) -> CGRect {
@@ -92,7 +100,8 @@ public final class Renderer {
         ctx.clip(to: canvas)
         fillExpandedArea(canvas, around: source, ctx)
         drawSource(state, source, ctx)
-        for a in state.annotations where !a.kind.isPixelEffect && a.id != hidden {
+        dimAroundSpotlights(state, canvas, ctx)
+        for a in state.annotations where a.kind.layer == .shapes && a.id != hidden {
             ctx.saveGState()
             drawShape(a, ctx)
             ctx.restoreGState()
@@ -113,7 +122,25 @@ public final class Renderer {
         defer { ctx.restoreGState() }
         ctx.clip(to: source)
         ctx.drawImage(base, in: fullRect)
-        for a in state.annotations where a.kind.isPixelEffect { effects.draw(a, visible: source, in: ctx) }
+        for a in state.annotations where a.kind.layer == .pixels { effects.draw(a, visible: source, in: ctx) }
+    }
+
+    /// 스포트라이트를 모두 합친 바깥을 한 번만 어둡게 한다.
+    private func dimAroundSpotlights(_ state: EditState, _ canvas: CGRect, _ ctx: CGContext) {
+        let spots = state.annotations.filter { $0.kind == .spotlight }.compactMap(\.span?.rect)
+        guard !spots.isEmpty else { return }
+        ctx.saveGState()
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setFillColor(CGColor(gray: 0, alpha: CGFloat(state.spotlightDim) / 10))
+        ctx.fill(canvas)
+        ctx.setBlendMode(.clear)
+        for r in spots {
+            let radius = min(4 * scale, r.width / 2, r.height / 2)
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 }
 

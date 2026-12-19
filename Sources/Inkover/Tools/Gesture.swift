@@ -6,6 +6,7 @@ struct Pointer {
     var point: CGPoint
     var shift = false
     var command = false
+    var option = false
     var clicks = 1
 }
 
@@ -33,15 +34,19 @@ protocol GestureHost: AnyObject {
     func beginText(_ a: Annotation, undoingTo old: EditState)
 }
 
+/// 작은 주석에서는 변 가운데 손잡이가 모서리 손잡이나 이동을 가로막지 않게 뺀다.
+@MainActor
+func visibleHandles(of a: Annotation, in host: GestureHost) -> [Annotation.Handle] {
+    a.handles.filter { ($0.sideLength ?? .infinity) >= host.screenLength(40) }
+}
+
 /// 누른 곳과 지금 도구에 맞는 동작을 시작한다.
 @MainActor
 func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model
     if let a = model.selected,
-       let i = a.handles.firstIndex(where: {
-           hypot($0.position.x - p.point.x, $0.position.y - p.point.y) <= host.screenLength(8)
-       }) {
-        return HandleGesture(model, a, handle: i)
+       let handle = visibleHandles(of: a, in: host).first(where: { $0.position.distance(to: p.point) <= host.screenLength(8) }) {
+        return HandleGesture(model, a, handle)
     }
     // 다른 도구를 쓰는 중에도 ⌘ 를 누르면 선택 도구처럼 동작한다.
     guard !p.command, case .draw(let kind) = model.tool else { return startSelecting(p, in: host) }

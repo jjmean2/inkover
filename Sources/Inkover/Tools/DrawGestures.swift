@@ -24,7 +24,9 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
         model.updateLive { $0.annotations.append(a) }
         model.selection = [a.id]
         return MoveGesture(model, from: p.point, undoingTo: old)
-    case .arrow, .line, .rectangle, .ellipse, .highlight, .redact, .pixelate, .blur:
+    case .freehand:
+        return FreehandGesture(model, from: p.point)
+    case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .redact, .pixelate, .blur:
         return CreateGesture(model, kind, from: p.point)
     }
 }
@@ -53,7 +55,7 @@ final class CreateGesture: Gesture {
     func end() {
         guard let a = model.state[id], let span = a.span else { return }
         // 실수로 누른 정도의 크기는 버린다.
-        let size = a.kind == .arrow || a.kind == .line ? span.length : min(span.rect.width, span.rect.height)
+        let size = a.kind.isLine ? span.length : min(span.rect.width, span.rect.height)
         if size < 3 * model.scale {
             model.updateLive { $0 = old }
         } else {
@@ -61,4 +63,32 @@ final class CreateGesture: Gesture {
             model.record(since: old)
         }
     }
+}
+
+/// 움직이는 대로 그리기. 누르기만 하면 점이 찍힌다.
+final class FreehandGesture: Gesture {
+    private let model: EditorModel
+    private let old: EditState
+    private let id: Annotation.ID
+    private var points: [CGPoint]
+
+    init(_ model: EditorModel, from p: CGPoint) {
+        self.model = model
+        old = model.state
+        points = [p]
+        let a = Annotation(.freehand(points), style: model.style)
+        id = a.id
+        model.selection = []
+        model.updateLive { $0.annotations.append(a) }
+    }
+
+    func drag(to p: Pointer) {
+        // 너무 촘촘한 점은 손떨림만 남기므로 건너뛴다.
+        guard let last = points.last, last.distance(to: p.point) >= model.scale else { return }
+        points.append(p.point)
+        model.update(id) { $0.content = .freehand(points) }
+    }
+
+    /// 글씨처럼 이어 그릴 때 획마다 선택 상자가 나타나지 않도록 선택하지 않는다.
+    func end() { model.record(since: old) }
 }

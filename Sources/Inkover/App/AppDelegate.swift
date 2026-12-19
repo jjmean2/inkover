@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("복사", #selector(NSText.copy(_:)), "c"),
             item("붙여넣기", #selector(NSText.paste(_:)), "v"),
             item("전체 선택", #selector(NSText.selectAll(_:)), "a"),
+            item("복제", #selector(CanvasView.duplicate(_:)), "d"),
             .separator(),
             item("자르기 되돌리기", #selector(CanvasView.resetCrop(_:)), ""),
         ])

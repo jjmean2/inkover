@@ -16,7 +16,7 @@ private final class CenteringClipView: NSClipView {
 }
 
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
-    static let toolbarHeight: CGFloat = 44
+    static let toolbarHeight: CGFloat = 80
 
     let model: EditorModel
     let canvas: CanvasView
@@ -46,6 +46,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let toolbar = NSHostingView(rootView: ToolbarView(
             model: model,
             choose: { [weak self] in self?.canvas.choose($0) },
+            chooseCover: { [weak self] in self?.canvas.chooseCover($0) },
             crop: { [weak self] in self?.canvas.cropToRegion() },
             fit: { [weak self] in self?.canvas.fitToContent() },
             save: { [weak self] in self?.saveDocument(nil) },
@@ -122,5 +123,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         return false
     }
 
-    func windowWillClose(_ notification: Notification) { onClose?(self) }
+    func windowWillClose(_ notification: Notification) {
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.close() }
+        onClose?(self)
+    }
 }

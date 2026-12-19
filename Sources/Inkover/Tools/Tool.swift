@@ -17,7 +17,9 @@ enum Tool: Hashable, CaseIterable {
             case .rectangle: return (15, "R")
             case .ellipse: return (31, "O")
             case .text: return (17, "T")
+            case .freehand: return (2, "D")
             case .highlight: return (4, "H")
+            case .spotlight: return (1, "S")
             case .number: return (8, "C")
             case .pixelate: return (35, "P")
             case .blur: return (11, "B")
@@ -36,7 +38,9 @@ enum Tool: Hashable, CaseIterable {
             case .rectangle: return "사각형"
             case .ellipse: return "원"
             case .text: return "텍스트"
+            case .freehand: return "자유 그리기"
             case .highlight: return "형광펜"
+            case .spotlight: return "스포트라이트"
             case .number: return "번호"
             case .pixelate: return "픽셀화"
             case .blur: return "블러"
@@ -55,7 +59,9 @@ enum Tool: Hashable, CaseIterable {
             case .rectangle: return "rectangle"
             case .ellipse: return "circle"
             case .text: return "textformat"
+            case .freehand: return "scribble"
             case .highlight: return "highlighter"
+            case .spotlight: return "rays"
             case .number: return "1.circle"
             case .pixelate: return "squareshape.split.3x3"
             case .blur: return "drop"

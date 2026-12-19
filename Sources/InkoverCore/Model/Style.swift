@@ -5,6 +5,13 @@ public struct Style: Equatable {
     public var color: InkColor
     /// 굵기·글자 크기·효과 세기를 함께 정하는 값. `sizes` 범위에서 연속으로 바뀐다.
     public var size: CGFloat
+    /// 사각형과 원의 안쪽
+    public var fill = Fill.none
+    public var isDashed = false
+
+    public enum Fill: CaseIterable {
+        case none, translucent, solid
+    }
 
     public static let sizes: ClosedRange<CGFloat> = 0...4
 
@@ -20,6 +27,11 @@ public struct Style: Equatable {
 
     public func font(scale: CGFloat) -> NSFont {
         .systemFont(ofSize: fontSize(scale: scale), weight: .semibold)
+    }
+
+    /// 화살촉 길이. 짧은 화살표에서는 화살표 길이를 넘지 않는다.
+    func arrowHead(length: CGFloat, scale: CGFloat) -> CGFloat {
+        min(lineWidth(scale: scale) * 3 + 6 * scale, length)
     }
 
     /// 크기 0, 1, 2… 에 해당하는 값 사이를 직선으로 잇는다.
@@ -55,6 +67,11 @@ public struct InkColor: Hashable {
     ]
 
     public var nsColor: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+
+    /// 8비트 색으로 바꿨을 때 거의 같은지
+    public func isClose(to o: InkColor) -> Bool {
+        zip([red, green, blue, alpha], [o.red, o.green, o.blue, o.alpha]).allSatisfy { abs($0 - $1) < 0.004 }
+    }
 
     /// 이 색 위에 올릴 글자색
     public var contrasting: NSColor {

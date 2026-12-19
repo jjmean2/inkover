@@ -135,7 +135,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         // 크기 조절은 하나만 선택했을 때 한다.
         guard let a = model.selected else { return }
         let r = screenLength(4.5)
-        for h in a.handles {
+        for h in visibleHandles(of: a, in: self) {
             let box = CGRect(x: h.position.x - r, y: h.position.y - r, width: r * 2, height: r * 2)
             ctx.setFillColor(.white)
             ctx.fillEllipse(in: box)
@@ -186,7 +186,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
 
     private func pointer(_ event: NSEvent) -> Pointer {
         Pointer(point: imagePoint(event), shift: event.modifierFlags.contains(.shift),
-                command: event.modifierFlags.contains(.command), clicks: event.clickCount)
+                command: event.modifierFlags.contains(.command),
+                option: event.modifierFlags.contains(.option), clicks: event.clickCount)
     }
 
     // MARK: 키보드
@@ -195,7 +196,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         let flags = event.modifierFlags.intersection([.command, .control, .option])
         guard flags.isEmpty, gesture == nil,
               let command = KeyMap.command(for: event.keyCode, shift: event.modifierFlags.contains(.shift),
-                                           hasRegion: model.region != nil)
+                                           hasRegion: model.region != nil, selected: model.selected?.kind)
         else { return super.keyDown(with: event) }
         perform(command)
     }
@@ -212,14 +213,31 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         case .move(let dx, let dy): model.moveSelection(dx: dx * model.scale, dy: dy * model.scale)
         case .resize(let step): model.setSize(model.style.size + step)
         case .color(let color): model.setColor(color)
+        case .number(let digit): model.typeNumber(digit)
+        case .dim(let dim): model.setSpotlightDim(dim)
+        case .choose(.draw(let kind)) where kind.isCover && canConvert: model.convertSelection(toCover: kind)
         case .choose(let tool): choose(tool)
         }
+    }
+
+    /// 선택 도구에서 가리기를 골라 둔 상태면 가리기 키는 도구가 아니라 종류를 바꾼다.
+    /// 그리기 도구를 쓰는 중에는 방금 그린 것이 선택되어 있어도 다음에 그릴 도구를 고르려는 것으로 본다.
+    private var canConvert: Bool {
+        model.tool == .select && !model.selection.isEmpty && model.selectedAll.allSatisfy(\.kind.isCover)
+    }
+
+    /// 속성 막대에서 가리기 종류를 바꾼다. 다음에 그릴 종류도 함께 바뀐다.
+    func chooseCover(_ kind: Annotation.Kind) {
+        commitText()
+        model.convertSelection(toCover: kind)
+        if case .draw = model.tool { model.tool = .draw(kind) }
+        window?.makeFirstResponder(self)
     }
 
     /// 영역이 있으면 가리는 도구는 바꾸는 대신 영역에 바로 적용한다.
     func choose(_ tool: Tool) {
         commitText()
-        if model.region != nil, case .draw(let kind) = tool, kind.coversContent {
+        if model.region != nil, case .draw(let kind) = tool, kind.isCover {
             model.cover(with: kind)
         } else {
             model.selection = []
@@ -239,6 +257,14 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     }
 
     override func selectAll(_ sender: Any?) { model.selectAll() }
+
+    @objc func duplicate(_ sender: Any?) {
+        commitText()
+        guard !model.selection.isEmpty else { return NSSound.beep() }
+        let old = model.state
+        model.duplicateSelection(dx: 10 * model.scale, dy: 10 * model.scale)
+        model.record(since: old)
+    }
 
     // MARK: 텍스트 입력
 
