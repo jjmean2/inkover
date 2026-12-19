@@ -230,7 +230,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     func chooseCover(_ kind: Annotation.Kind) {
         commitText()
         model.convertSelection(toCover: kind)
-        if case .draw = model.tool { model.tool = .draw(kind) }
+        if case .draw(let current) = model.tool, current.isCover { model.tool = .draw(kind) }
         window?.makeFirstResponder(self)
     }
 

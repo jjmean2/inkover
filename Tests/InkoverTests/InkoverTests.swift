@@ -589,6 +589,14 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(pixel(try XCTUnwrap(renderer.export(state)), 370, 370).redComponent, 1, accuracy: 0.01)
     }
 
+    func testCroppedOutSpotlightDoesNotDim() throws {
+        let renderer = Renderer(base: framed().image, scale: 1)
+        var state = EditState()
+        state.crop = CGRect(x: 220, y: 220, width: 100, height: 100)
+        state.annotations = [Annotation(.spotlight, Span(CGRect(x: 20, y: 20, width: 60, height: 60)))]
+        XCTAssertEqual(pixel(try XCTUnwrap(renderer.export(state)), 50, 50).redComponent, 1, accuracy: 0.001)
+    }
+
     func testDigitsChangeSelectedObjectFirst() {
         let e = editor()
         key(e, 8)
@@ -695,6 +703,12 @@ final class InkoverTests: XCTestCase {
         e.canvas.chooseCover(.redact)
         XCTAssertEqual(e.model.state.annotations[1].kind, .redact)
         XCTAssertEqual(e.model.tool, .draw(.redact))
+        // 화살표 도구를 쓰다가 ⌘ 로 고른 가리기를 바꿔도 도구는 그대로다.
+        key(e, 0)
+        drag(e, 250, 70, 250, 70, flags: .command)
+        e.canvas.chooseCover(.pixelate)
+        XCTAssertEqual(e.model.state.annotations[1].kind, .pixelate)
+        XCTAssertEqual(e.model.tool, .draw(.arrow))
     }
 
     func testDuplicate() {

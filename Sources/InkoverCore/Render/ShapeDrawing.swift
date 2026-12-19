@@ -7,6 +7,8 @@ extension Renderer {
         // 반투명한 색은 겹친 부분이 더 진해지지 않도록 한 장으로 그린 뒤 투명하게 한다.
         // 형광펜은 아래 그림과 직접 섞어야 하고, 가리기는 언제나 불투명하다.
         if alpha < 1, a.kind != .highlight, a.kind != .redact {
+            // 범위를 좁히지 않으면 주석마다 그림 전체 크기의 레이어가 생겨 매우 느리다. 글자 가장자리만큼 여유를 둔다.
+            ctx.clip(to: a.paintBounds(scale: scale).insetBy(dx: -4 * scale, dy: -4 * scale))
             ctx.setAlpha(alpha)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             drawOpaque(a, ctx)

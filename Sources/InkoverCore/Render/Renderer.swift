@@ -128,6 +128,8 @@ public final class Renderer {
     /// 스포트라이트를 모두 합친 바깥을 한 번만 어둡게 한다.
     private func dimAroundSpotlights(_ state: EditState, _ canvas: CGRect, _ ctx: CGContext) {
         let spots = state.annotations.filter { $0.kind == .spotlight }.compactMap(\.span?.rect)
+            // 잘려서 안 보이는 스포트라이트가 그림 전체를 어둡게 하면 안 된다.
+            .filter { $0.intersects(canvas) }
         guard !spots.isEmpty else { return }
         ctx.saveGState()
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
