@@ -24,6 +24,17 @@ public struct Style: Equatable {
         self.size = size
     }
 
+    /// 고른 주석의 모양을 다음에 그릴 모양으로 가져온다. 그 종류가 쓰지 않는 값은 건드리지 않는다.
+    /// 화살표를 골랐다고 "글자만"이 켜지면 다음 블러가 생각보다 덜 가리게 된다.
+    public mutating func adopt(_ o: Style, from kind: Annotation.Kind) {
+        if kind.usesColor { color = o.color }
+        if kind.usesSize { size = o.size }
+        if kind.canFill { fill = o.fill }
+        if kind.canDash { isDashed = o.isDashed }
+        if kind.canBeTextOnly { textOnly = o.textOnly }
+        if kind == .ruler { usesPixels = o.usesPixels }
+    }
+
     public func lineWidth(scale: CGFloat) -> CGFloat { pick([2, 3, 4, 7, 11], scale) }
     public func fontSize(scale: CGFloat) -> CGFloat { pick(Self.fontSizes, scale) }
     private static let fontSizes: [CGFloat] = [13, 17, 22, 32, 48]

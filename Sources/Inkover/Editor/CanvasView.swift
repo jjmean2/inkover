@@ -238,6 +238,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
 
     override func flagsChanged(with event: NSEvent) {
         if case .guide = held?.probe, !event.modifierFlags.contains(.option) { releaseProbe() }
+        // ⌘ 를 누르고 있으면 다른 키를 떼도 keyUp 이 오지 않을 수 있다.
+        if event.modifierFlags.contains(.command) { releaseProbe() }
         super.flagsChanged(with: event)
     }
 
@@ -349,7 +351,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private func perform(_ command: KeyCommand) {
         switch command {
         case .cancel:
-            if model.region != nil { model.region = nil }
+            if held != nil { releaseProbe() }
+            else if model.region != nil { model.region = nil }
             else if !model.selection.isEmpty { model.selection = [] }
             else { model.tool = .select }
         case .crop: cropToRegion()

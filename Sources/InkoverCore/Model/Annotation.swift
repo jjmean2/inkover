@@ -58,6 +58,7 @@ public struct Annotation: Identifiable, Equatable {
         /// 내용을 덮어 가리는 종류. 서로 바꿀 수 있고, 선택한 영역에 바로 적용할 수 있다.
         public static let covers: [Kind] = [.blur, .pixelate, .erase, .redact]
         public var isCover: Bool { Self.covers.contains(self) }
+        public var canBeTextOnly: Bool { isCover && self != .redact }
         public var isLine: Bool { self == .arrow || self == .line }
         public var canFill: Bool { self == .rectangle || self == .ellipse }
         public var canDash: Bool { isLine || canFill }

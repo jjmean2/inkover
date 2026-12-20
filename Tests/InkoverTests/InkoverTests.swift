@@ -629,6 +629,28 @@ final class InkoverTests: XCTestCase {
         }
     }
 
+    /// 어두운 배경의 밝은 글자와 JPEG 잡음
+    func testTextOnlyEraseOnDarkNoisyImage() throws {
+        let ctx = CGContext(data: nil, width: 600, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 120))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSAttributedString(string: "token=abc123 비밀", attributes: [.font: NSFont.systemFont(ofSize: 36), .foregroundColor: NSColor.white])
+            .draw(at: CGPoint(x: 60, y: 40))
+        NSGraphicsContext.current = nil
+        let jpeg = try XCTUnwrap(NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .jpeg, properties: [.compressionFactor: 0.6]))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: jpeg)?.cgImage)
+        let box = CGRect(x: 40, y: 20, width: 500, height: 80)
+        XCTAssertGreaterThan(maxDeviation(image, box, from: 0.12), 0.7)
+        var style = Style()
+        style.textOnly = true
+        var state = EditState()
+        state.annotations = [Annotation(.erase, Span(box), style: style)]
+        let out = try XCTUnwrap(Renderer(base: image, scale: 2).export(state))
+        XCTAssertLessThan(maxDeviation(out, box, from: 0.12), 0.08)
+    }
+
     func testEraseContinuesGradient() throws {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -720,6 +742,31 @@ final class InkoverTests: XCTestCase {
         e.canvas.keyUp(with: keyEvent(e, .keyUp, 1))
         XCTAssertEqual(e.model.state.annotations.last?.content, .line(Span(CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 600))))
         XCTAssertEqual(e.model.visibleRect, e.model.renderer.fullRect, "가이드는 작업 영역을 넓히지 않는다")
+    }
+
+    func testHeldProbeDoesNotStick() {
+        for release in [{ (e: EditorWindowController) in self.key(e, 53) },
+                        { e in e.canvas.flagsChanged(with: self.keyEvent(e, .flagsChanged, 55, "", .command)) }] {
+            let e = editor(framed())
+            hover(e, 300, 300)
+            key(e, 124)
+            release(e)
+            drag(e, 300, 300, 400, 400)
+            XCTAssertEqual(e.model.state.annotations.map(\.kind), [.arrow])
+        }
+    }
+
+    func testSelectingAdoptsOnlyRelevantStyle() {
+        let e = editor()
+        e.model.setStyle { $0.textOnly = true; $0.color = .blue }
+        drag(e, 50, 50, 150, 100)
+        key(e, 53)
+        e.model.setStyle { $0.textOnly = false; $0.usesPixels = true; $0.color = .red }
+        key(e, 9)
+        drag(e, 75, 62.5, 75, 62.5)
+        XCTAssertEqual(e.model.style.color, .blue)
+        XCTAssertFalse(e.model.style.textOnly, "화살표를 골랐다고 다음 블러가 글자만 가리면 안 된다")
+        XCTAssertTrue(e.model.style.usesPixels)
     }
 
     func testCopyingColorKeepsUnsavedWarning() {

@@ -70,7 +70,7 @@ private struct PropertyBar: View {
         HStack(spacing: 14) {
             if let region = model.region { regionInfo(region) }
             if !kinds.isEmpty, kinds.allSatisfy(\.isCover), model.region == nil { coverPicker(kinds) }
-            if model.region != nil || kinds.contains(where: { $0.isCover && $0 != .redact }) { textOnly }
+            if model.region != nil || kinds.contains(where: \.canBeTextOnly) { textOnly }
             if kinds == [.ruler], model.selection.isEmpty { rulerOptions }
             if kinds.contains(.ruler) || model.region != nil { unit }
             if kinds.contains(where: \.usesColor) { colors }

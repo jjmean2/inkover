@@ -193,7 +193,7 @@ final class EditorModel: ObservableObject {
 
     func select(_ a: Annotation?) {
         selection = a.map { [$0.id] } ?? []
-        if let a { style = a.style }
+        if let a { style.adopt(a.style, from: a.kind) }
     }
 
     /// 선택 상자에 닿은 주석. 잘려서 안 보이는 것은 뺀다.
