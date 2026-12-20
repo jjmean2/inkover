@@ -70,10 +70,20 @@ final class InkoverTests: XCTestCase {
         mouse(e, .leftMouseUp, x2, y2, flags: flags)
     }
 
-    private func key(_ e: EditorWindowController, _ code: UInt16, _ chars: String = "") {
-        e.window!.firstResponder!.keyDown(with: NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: e.window!.windowNumber,
-            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!)
+    private func key(_ e: EditorWindowController, _ code: UInt16, _ chars: String = "", flags: NSEvent.ModifierFlags = []) {
+        e.window!.firstResponder!.keyDown(with: keyEvent(e, .keyDown, code, chars, flags))
+    }
+
+    private func keyEvent(_ e: EditorWindowController, _ type: NSEvent.EventType, _ code: UInt16, _ chars: String = "",
+                          _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: e.window!.windowNumber,
+            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    }
+
+    private func hover(_ e: EditorWindowController, _ x: CGFloat, _ y: CGFloat) {
+        e.canvas.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: windowPoint(e, x, y), modifierFlags: [], timestamp: 0,
+                                                     windowNumber: e.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
     }
 
     /// 앞서 예약된 화면 갱신이 모두 끝날 때까지 기다린다.
@@ -546,13 +556,226 @@ final class InkoverTests: XCTestCase {
     }
 
     func testKeysDependOnRegion() {
-        XCTAssertEqual(KeyMap.command(for: 0, shift: false, hasRegion: false), .choose(.draw(.arrow)))
-        XCTAssertEqual(KeyMap.command(for: 0, shift: false, hasRegion: true), .fit)
-        XCTAssertNil(KeyMap.command(for: 36, shift: false, hasRegion: false))
-        XCTAssertEqual(KeyMap.command(for: 36, shift: false, hasRegion: true), .crop)
-        XCTAssertEqual(KeyMap.command(for: 8, shift: false, hasRegion: false), .choose(.draw(.number)))
+        XCTAssertEqual(KeyMap.command(for: 0), .choose(.draw(.arrow)))
+        XCTAssertEqual(KeyMap.command(for: 0, KeyContext(hasRegion: true)), .fit)
+        XCTAssertNil(KeyMap.command(for: 36))
+        XCTAssertEqual(KeyMap.command(for: 36, KeyContext(hasRegion: true)), .crop)
+        XCTAssertEqual(KeyMap.command(for: 8), .choose(.draw(.number)))
         // 도구 키가 다른 명령에 가려지지 않아야 한다.
-        for tool in Tool.allCases { XCTAssertEqual(KeyMap.command(for: tool.key.code, shift: false, hasRegion: false), .choose(tool)) }
+        for tool in Tool.allCases { XCTAssertEqual(KeyMap.command(for: tool.key.code), .choose(tool)) }
+    }
+
+    func testRegionMovesAndResizes() {
+        let e = threeBoxes()
+        drag(e, 30, 30, 230, 130)
+        XCTAssertEqual(e.model.region, CGRect(x: 60, y: 60, width: 400, height: 200))
+        drag(e, 70, 70, 90, 60) // 안쪽. 주석 위에서 시작해도 영역을 옮긴다
+        XCTAssertEqual(e.model.region, CGRect(x: 100, y: 40, width: 400, height: 200))
+        XCTAssertEqual(e.model.state.annotations[0].span!.start, CGPoint(x: 100, y: 100))
+        drag(e, 250, 60, 300, 90) // 오른쪽 변
+        XCTAssertEqual(e.model.region, CGRect(x: 100, y: 40, width: 500, height: 200))
+        drag(e, 50, 20, 40, 10) // 왼쪽 위 모서리
+        XCTAssertEqual(e.model.region, CGRect(x: 80, y: 20, width: 520, height: 220))
+        drag(e, 100, 60, -900, 60)
+        XCTAssertEqual(e.model.region, CGRect(x: 0, y: 20, width: 520, height: 220), "밖으로 나가지 않고 크기를 지킨다")
+        drag(e, 260, 60, 700, 60)
+        XCTAssertEqual(e.model.region, CGRect(x: 0, y: 20, width: 1200, height: 220))
+        drag(e, 400, 100, 400, 100)
+        XCTAssertNil(e.model.region, "움직이지 않고 누르면 영역이 풀린다")
+    }
+
+    func testRegionKeys() {
+        let e = editor()
+        key(e, 9)
+        drag(e, 50, 50, 150, 100)
+        key(e, 124); key(e, 125, flags: .shift)
+        XCTAssertEqual(e.model.region, CGRect(x: 101, y: 110, width: 200, height: 100))
+        key(e, 124, flags: [.command, .shift]); key(e, 126, flags: .command)
+        XCTAssertEqual(e.model.region, CGRect(x: 101, y: 110, width: 210, height: 99))
+        key(e, 30); key(e, 33, flags: .shift)
+        XCTAssertEqual(e.model.region, CGRect(x: 110, y: 119, width: 192, height: 81))
+        key(e, 51)
+        XCTAssertEqual(e.model.state.annotations.map(\.kind), [.erase])
+    }
+
+    // MARK: 지우기와 글자만
+
+    private func maxDeviation(_ image: CGImage, _ r: CGRect, from c: CGFloat = 1) -> CGFloat {
+        var worst: CGFloat = 0
+        for y in Int(r.minY)..<Int(r.maxY) {
+            for x in Int(r.minX)..<Int(r.maxX) {
+                let p = pixel(image, x, y)
+                worst = max(worst, abs(p.redComponent - c), abs(p.greenComponent - c), abs(p.blueComponent - c))
+            }
+        }
+        return worst
+    }
+
+    /// "0 password=hunter2" 줄이 있는 범위
+    private let line = CGRect(x: 100, y: 24, width: 300, height: 50)
+
+    func testEraseLeavesNoTrace() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        XCTAssertGreaterThan(maxDeviation(sample().image, line), 0.9)
+        for textOnly in [false, true] {
+            var style = Style()
+            style.textOnly = textOnly
+            var state = EditState()
+            state.annotations = [Annotation(.erase, Span(line), style: style)]
+            let out = try XCTUnwrap(renderer.export(state))
+            // 글자가 걸친 영역의 왼쪽과 오른쪽 변에서 글자색이 번져 들어와도 안 된다.
+            XCTAssertLessThanOrEqual(maxDeviation(out, line), 8 / 255 + 0.001, "글자만: \(textOnly)")
+            XCTAssertEqual(pixel(out, 60, 50), pixel(sample().image, 60, 50))
+        }
+    }
+
+    func testEraseContinuesGradient() throws {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let gradient = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0.2, alpha: 1), CGColor(gray: 0.9, alpha: 1)] as CFArray, locations: nil)!
+        ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 400, y: 0), options: [])
+        let clean = ctx.makeImage()!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 150, y: 80, width: 60, height: 40))
+        for textOnly in [false, true] {
+            var style = Style()
+            style.textOnly = textOnly
+            var state = EditState()
+            state.annotations = [Annotation(.erase, Span(CGRect(x: 140, y: 70, width: 80, height: 60)), style: style)]
+            let out = try XCTUnwrap(Renderer(base: ctx.makeImage()!, scale: 1).export(state))
+            for x in stride(from: 140, to: 220, by: 5) {
+                XCTAssertEqual(pixel(out, x, 100).redComponent, pixel(clean, x, 100).redComponent, accuracy: 0.1)
+                XCTAssertEqual(pixel(out, x, 100).greenComponent, pixel(clean, x, 100).greenComponent, accuracy: 0.1)
+            }
+        }
+    }
+
+    /// 지운 자리에 블러를 겹쳐도 지운 내용이 되살아나면 안 된다.
+    func testLaterEffectsDoNotReviveErasedContent() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        for kind in [Annotation.Kind.blur, .pixelate, .erase] {
+            for textOnly in [false, true] {
+                var style = Style()
+                style.textOnly = textOnly
+                var state = EditState()
+                state.annotations = [Annotation(.erase, Span(line.insetBy(dx: -60, dy: -10))), Annotation(kind, Span(line.insetBy(dx: 20, dy: 5)), style: style)]
+                let out = try XCTUnwrap(renderer.export(state))
+                XCTAssertLessThan(maxDeviation(out, line), 0.02, "\(kind) 글자만: \(textOnly)")
+            }
+        }
+    }
+
+    func testTextOnlyBlurKeepsBackground() throws {
+        let image = sample().image
+        var style = Style()
+        style.textOnly = true
+        for kind in [Annotation.Kind.blur, .pixelate] {
+            var state = EditState()
+            // 글자 줄과 그 오른쪽의 빈 배경을 함께 고른다.
+            state.annotations = [Annotation(kind, Span(CGRect(x: 600, y: 20, width: 560, height: 60)), style: style)]
+            let out = try XCTUnwrap(Renderer(base: image, scale: 2).export(state))
+            XCTAssertEqual(maxDeviation(out, CGRect(x: 1000, y: 20, width: 150, height: 60)), 0)
+            var darkest: CGFloat = 1
+            for x in 620..<900 { darkest = min(darkest, pixel(out, x, 50).redComponent) }
+            XCTAssertGreaterThan(darkest, 0.2, "글자가 또렷하게 남지 않는다")
+        }
+    }
+
+    // MARK: 재기와 색
+
+    func testRulerMeasuresGap() throws {
+        let e = editor(framed(scale: 2))
+        key(e, 34)
+        hover(e, 150, 150)
+        drag(e, 150, 150, 150, 150)
+        XCTAssertEqual(e.model.state.annotations.map(\.content), [
+            .ruler(Span(CGPoint(x: 200, y: 300.5), CGPoint(x: 400, y: 300.5))),
+            .ruler(Span(CGPoint(x: 300.5, y: 200), CGPoint(x: 300.5, y: 400))),
+        ])
+        e.canvas.undo(nil)
+        XCTAssertTrue(e.model.state.annotations.isEmpty, "한 번에 취소된다")
+        e.model.rulerAxis = .vertical
+        drag(e, 20, 20, 90, 30)
+        XCTAssertEqual(e.model.state.annotations.map(\.content), [.ruler(Span(CGPoint(x: 40, y: 40), CGPoint(x: 180, y: 40)))])
+        // 끝을 끌어도 기울지 않는다.
+        key(e, 9)
+        e.model.selectAll()
+        drag(e, 90, 20, 120, 60)
+        XCTAssertEqual(e.model.state.annotations[0].content, .ruler(Span(CGPoint(x: 40, y: 40), CGPoint(x: 240, y: 40))))
+    }
+
+    func testHoldingKeysShowsAndStampsProbe() {
+        let e = editor(framed())
+        hover(e, 300, 300)
+        key(e, 124)
+        drag(e, 300, 300, 300, 300)
+        e.canvas.keyUp(with: keyEvent(e, .keyUp, 124))
+        XCTAssertEqual(e.model.state.annotations.map(\.content), [.ruler(Span(CGPoint(x: 200, y: 300.5), CGPoint(x: 400, y: 300.5)))])
+        drag(e, 300, 300, 350, 350)
+        XCTAssertEqual(e.model.state.annotations.last?.kind, .arrow, "키를 떼면 원래 도구로 돌아온다")
+        key(e, 53)
+        key(e, 1, flags: .option)
+        drag(e, 100, 100, 100, 100)
+        e.canvas.keyUp(with: keyEvent(e, .keyUp, 1))
+        XCTAssertEqual(e.model.state.annotations.last?.content, .line(Span(CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 600))))
+        XCTAssertEqual(e.model.visibleRect, e.model.renderer.fullRect, "가이드는 작업 영역을 넓히지 않는다")
+    }
+
+    func testCopyingColorKeepsUnsavedWarning() {
+        let e = editor(framed())
+        drag(e, 450, 450, 550, 550)
+        e.canvas.onCopy = { XCTFail("이미지를 복사한 것으로 처리하면 안 된다") }
+        key(e, 53)
+        hover(e, 100, 100)
+        key(e, 48)
+        XCTAssertEqual(e.canvas.pasteboard.string(forType: .string), "#0000FF")
+        XCTAssertNotNil(e.model.notice)
+        XCTAssertTrue(e.model.hasUnexportedEdits)
+        key(e, 9)
+        drag(e, 100, 250, 300, 350)
+        key(e, 8)
+        XCTAssertEqual(e.canvas.pasteboard.string(forType: .string), "#8080FF")
+        XCTAssertTrue(e.model.hasUnexportedEdits)
+    }
+
+    /// 가리거나 잘라낸 곳에서는 원래 색을 읽을 수 없다.
+    func testInspectorSeesOnlyVisibleContent() throws {
+        let renderer = Renderer(base: framed().image, scale: 1)
+        var state = EditState()
+        XCTAssertEqual(renderer.inspector(for: state)?.color(at: CGPoint(x: 300, y: 300)), .white)
+        state.annotations = [Annotation(.redact, Span(CGRect(x: 250, y: 250, width: 100, height: 100)), style: Style(color: InkColor(red: 1, green: 0, blue: 0)))]
+        XCTAssertEqual(renderer.inspector(for: state)?.color(at: CGPoint(x: 300, y: 300)), InkColor(red: 1, green: 0, blue: 0))
+        state.annotations = [Annotation(.erase, Span(CGRect(x: 180, y: 180, width: 240, height: 240)))]
+        XCTAssertEqual(renderer.inspector(for: state)?.color(at: CGPoint(x: 300, y: 300)), InkColor(red: 0, green: 0, blue: 1))
+        state.crop = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let cropped = try XCTUnwrap(renderer.inspector(for: state))
+        XCTAssertNil(cropped.color(at: CGPoint(x: 300, y: 300)))
+        XCTAssertNil(cropped.average(in: CGRect(x: 200, y: 200, width: 50, height: 50)))
+        XCTAssertEqual(cropped.gap(at: CGPoint(x: 50, y: 50), vertical: false)?.length, 100)
+    }
+
+    func testContrastAndColorFormats() throws {
+        let image = Renderer(base: sample().image, scale: 2)
+        let contrast = try XCTUnwrap(image.inspector(for: EditState())?.contrast(in: CGRect(x: 30, y: 20, width: 400, height: 60)))
+        XCTAssertEqual(contrast.ratio, 21, accuracy: 0.2)
+        let gray = InkColor(red: 119 / 255, green: 119 / 255, blue: 119 / 255)
+        XCTAssertEqual(gray.contrast(with: .white), 4.48, accuracy: 0.01)
+        let red = InkColor(red: 1, green: 0, blue: 0)
+        XCTAssertEqual(ColorFormat.allCases.map { $0.string(red) }, ["#FF0000", "FF0000", "rgb(255, 0, 0)", "oklch(62.8% 0.258 29.2)"])
+        XCTAssertEqual(ColorFormat.oklch.string(.white), "oklch(100.0% 0.000 0.0)")
+    }
+
+    /// Display P3 이미지의 색은 sRGB 로 바꿔 적는다.
+    func testColorIsConvertedToSRGB() throws {
+        let ctx = CGContext(data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.6, blue: 0.4, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        let color = try XCTUnwrap(Renderer(base: ctx.makeImage()!, scale: 1).inspector(for: EditState())?.color(at: CGPoint(x: 5, y: 5)))
+        XCTAssertEqual(color.red, 0.2, accuracy: 0.01)
+        XCTAssertEqual(color.green, 0.6, accuracy: 0.01)
+        XCTAssertEqual(color.blue, 0.4, accuracy: 0.01)
     }
 
     // MARK: 모양과 합성 순서
@@ -687,7 +910,8 @@ final class InkoverTests: XCTestCase {
         let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
         let span = Span(CGPoint(x: 420, y: 380), CGPoint(x: 180, y: 250))
         for content in [.number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: CGPoint(x: -2, y: 1)),
-                        .number(42, at: span.end, tail: Annotation.Content.defaultTail), .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
+                        .number(42, at: span.end, tail: Annotation.Content.defaultTail), .ruler(Span(CGPoint(x: 100, y: 300), CGPoint(x: 400, y: 300))), .ruler(Span(CGPoint(x: 300, y: 300), CGPoint(x: 300, y: 310))),
+                        .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
                         .freehand([CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 380), CGPoint(x: 400, y: 220)])] as [Annotation.Content] {
             for size in [0, 4] as [CGFloat] {
                 var state = EditState()
@@ -944,6 +1168,17 @@ final class InkoverTests: XCTestCase {
         n.canvas.commitText()
         n.canvas.selectAll(nil)
         try snap(n, "handles.png")
+
+        let m = editor()
+        key(m, 9); drag(m, 20, 45, 330, 75); key(m, 51)
+        m.model.setStyle { $0.textOnly = true }
+        drag(m, 20, 90, 330, 120); key(m, 11)
+        key(m, 53); drag(m, 20, 130, 330, 160); key(m, 35)
+        key(m, 34); drag(m, 500, 200, 500, 200); drag(m, 20, 380, 60, 380)
+        hover(m, 520, 60)
+        try snap(m, "measure.png")
+        key(m, 9); drag(m, 10, 165, 300, 200)
+        try snap(m, "region.png")
     }
 
     // MARK: 내용에 맞춤

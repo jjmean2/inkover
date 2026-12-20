@@ -8,6 +8,10 @@ public struct Style: Equatable {
     /// 사각형과 원의 안쪽
     public var fill = Fill.none
     public var isDashed = false
+    /// 블러·픽셀화·지우기를 글자에만 적용하고 배경은 그대로 둔다.
+    public var textOnly = false
+    /// 자의 값을 포인트 대신 픽셀로 적는다.
+    public var usesPixels = false
 
     public enum Fill: CaseIterable {
         case none, translucent, solid
@@ -86,7 +90,6 @@ public struct InkColor: Hashable {
 
     /// 이 색 위에 올릴 글자색
     public var contrasting: NSColor {
-        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.5 ? .black : .white
+        luminance > 0.5 ? .black : .white
     }
 }

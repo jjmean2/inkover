@@ -6,6 +6,7 @@ struct ToolbarView: View {
     @ObservedObject var model: EditorModel
     let choose: (Tool) -> Void
     let chooseCover: (Annotation.Kind) -> Void
+    let copyAverageColor: () -> Void
     let crop: () -> Void
     let fit: () -> Void
     let save: () -> Void
@@ -25,7 +26,7 @@ struct ToolbarView: View {
                 Button("저장", action: save).buttonStyle(.bordered).help("PNG 로 저장 (⌘S)")
                 Button("복사", action: copy).buttonStyle(.borderedProminent).help("이미지 복사 (⌘C)")
             }
-            PropertyBar(model: model, chooseCover: chooseCover).frame(height: 28)
+            PropertyBar(model: model, chooseCover: chooseCover, copyAverageColor: copyAverageColor).frame(height: 28)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
@@ -62,11 +63,16 @@ struct ToolbarView: View {
 private struct PropertyBar: View {
     @ObservedObject var model: EditorModel
     let chooseCover: (Annotation.Kind) -> Void
+    let copyAverageColor: () -> Void
 
     var body: some View {
         let kinds = model.activeKinds
         HStack(spacing: 14) {
+            if let region = model.region { regionInfo(region) }
             if !kinds.isEmpty, kinds.allSatisfy(\.isCover), model.region == nil { coverPicker(kinds) }
+            if model.region != nil || kinds.contains(where: { $0.isCover && $0 != .redact }) { textOnly }
+            if kinds == [.ruler], model.selection.isEmpty { rulerOptions }
+            if kinds.contains(.ruler) || model.region != nil { unit }
             if kinds.contains(where: \.usesColor) { colors }
             if kinds.contains(where: \.usesSize) { size }
             if kinds.contains(where: \.canFill) { fill }
@@ -76,6 +82,7 @@ private struct PropertyBar: View {
                 Text("빈 곳을 끌면 영역 선택, ⇧ 와 함께 끌면 여러 주석 선택").foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if let notice = model.notice { Text(notice).fixedSize().foregroundStyle(.secondary) }
         }
         .font(.callout)
         .controlSize(.small)
@@ -89,7 +96,68 @@ private struct PropertyBar: View {
             }
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .help("선택 도구에서는 B, P, X 키로도 바꿀 수 있습니다")
+        .help("선택 도구에서는 B, P, E, X 키로도 바꿀 수 있습니다")
+    }
+
+    private var textOnly: some View {
+        Toggle("글자만", isOn: Binding(get: { model.style.textOnly }, set: { new in model.setStyle { $0.textOnly = new } }))
+            .toggleStyle(.checkbox)
+            .help("배경은 두고 글자만 블러·픽셀화·지우기")
+    }
+
+    @ViewBuilder
+    private func regionInfo(_ region: CGRect) -> some View {
+        if let inspector = model.inspector {
+            if let (ratio, text, background) = inspector.contrast(in: region) {
+                Text("대비 \(String(format: "%.1f", (ratio * 10).rounded(.down) / 10)):1 \(ratio >= 7 ? "AAA" : ratio >= 4.5 ? "AA" : ratio >= 3 ? "큰 글자만 AA" : "미달")")
+                    .fixedSize()
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .foregroundStyle(Color(nsColor: text.nsColor))
+                    .background(Color(nsColor: background.nsColor), in: RoundedRectangle(cornerRadius: 4))
+                    .help("가장 흔한 색(배경)과 그것에 가장 대비되는 색(글자)의 WCAG 명도 대비")
+            }
+            if let average = inspector.average(in: region) {
+                Button(action: copyAverageColor) {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: average.nsColor)).frame(width: 14, height: 14)
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.gray.opacity(0.5)))
+                        Text("평균색")
+                    }
+                    .fixedSize()
+                }
+                .help("평균색 복사: \(model.colorFormat.string(average)) (C)")
+            }
+            Button("크기 남기기") { model.stampRegionSize() }.buttonStyle(.bordered).fixedSize().help("가로와 세로 길이를 자로 남기기")
+        }
+    }
+
+    private var rulerOptions: some View {
+        HStack(spacing: 14) {
+            Picker("방향", selection: $model.rulerAxis) {
+                Text("가로").tag(RulerAxis.horizontal)
+                Text("세로").tag(RulerAxis.vertical)
+                Text("둘 다").tag(RulerAxis.both)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .help("누르면 그 자리의 간격을 남기고, 끌면 끈 만큼을 잽니다")
+            Picker("색 형식", selection: $model.colorFormat) {
+                Text("#FF0000").tag(ColorFormat.hex)
+                Text("FF0000").tag(ColorFormat.plainHex)
+                Text("rgb").tag(ColorFormat.rgb)
+                Text("oklch").tag(ColorFormat.oklch)
+            }
+            .labelsHidden().fixedSize()
+            .help("⇥ 로 색을 복사할 때의 형식")
+        }
+    }
+
+    private var unit: some View {
+        Picker("단위", selection: Binding(get: { model.style.usesPixels }, set: { new in model.setStyle { $0.usesPixels = new } })) {
+            Text("pt").tag(false)
+            Text("px").tag(true)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .help("길이 단위")
     }
 
     private var colors: some View {

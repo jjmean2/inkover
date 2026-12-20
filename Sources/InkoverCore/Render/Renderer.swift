@@ -57,7 +57,7 @@ public final class Renderer {
     public static let expansionMargin: CGFloat = 8
 
     /// 원본 이미지가 보이는 범위. 잘라낸 부분은 작업 영역이 넓어져도 다시 드러나면 안 된다.
-    private func sourceRect(for state: EditState) -> CGRect {
+    public func sourceRect(for state: EditState) -> CGRect {
         let r = (state.crop ?? fullRect).intersection(fullRect)
         return r.isNull ? .zero : r
     }
@@ -77,6 +77,42 @@ public final class Renderer {
         }
         backgrounds[key] = color
         return color
+    }
+
+    // MARK: 검사
+
+    private var inspected: (covers: [Annotation], area: CGRect, inspector: Inspector)?
+
+    /// 간격과 색을 읽을 그림. 잘라내고 가린 결과에서 읽어 감춘 내용이 새지 않게 한다. 다른 주석은 빼고 본다.
+    public func inspector(for state: EditState) -> Inspector? {
+        let area = sourceRect(for: state), covers = state.annotations.filter(\.kind.isCover)
+        if let inspected, inspected.covers == covers, inspected.area == area { return inspected.inspector }
+        guard !area.isEmpty, let image = covers.isEmpty ? base.cropping(to: area) : covered(covers, area),
+              let bitmap = Bitmap(image, colorSpace: colorSpace) else { return nil }
+        let inspector = Inspector(bitmap: bitmap, area: area, colorSpace: colorSpace)
+        inspected = (covers, area, inspector)
+        return inspector
+    }
+
+    private func covered(_ covers: [Annotation], _ area: CGRect) -> CGImage? {
+        var state = EditState()
+        state.crop = area
+        state.annotations = covers.map { a in
+            // 가리기가 영역 밖으로 나가도 그림의 크기는 `area` 그대로여야 한다.
+            var a = a
+            a.isClipped = true
+            return a
+        }
+        return export(state)
+    }
+
+    /// 아직 놓지 않은 주석을 미리 보여 준다.
+    public func drawPreview(_ annotations: [Annotation], in ctx: CGContext) {
+        for a in annotations where a.kind.layer == .shapes {
+            ctx.saveGState()
+            drawShape(a, ctx)
+            ctx.restoreGState()
+        }
     }
 
     /// 대충 잡은 영역을 내용에 맞춘다. `composite` 면 주석까지 포함한 결과를 기준으로 한다.
@@ -122,7 +158,7 @@ public final class Renderer {
         defer { ctx.restoreGState() }
         ctx.clip(to: source)
         ctx.drawImage(base, in: fullRect)
-        for a in state.annotations where a.kind.layer == .pixels { effects.draw(a, visible: source, in: ctx) }
+        effects.draw(state.annotations.filter { $0.kind.layer == .pixels }, visible: source, in: ctx)
     }
 
     /// 스포트라이트를 모두 합친 바깥을 한 번만 어둡게 한다.

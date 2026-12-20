@@ -79,7 +79,9 @@ extension Renderer {
             drawText(NSAttributedString(string: text, attributes: [
                 .font: a.style.font(scale: scale), .foregroundColor: color,
             ]), at: origin, ctx)
-        case .pixelate, .blur, .spotlight:
+        case .ruler(let s):
+            RulerShape(s, style: a.style, scale: scale).draw(ctx, color: a.style.color, drawText: drawText)
+        case .pixelate, .blur, .erase, .spotlight:
             break // 원본에 작용하는 종류라 Renderer 가 먼저 그린다.
         }
     }

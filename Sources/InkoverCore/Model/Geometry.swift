@@ -107,3 +107,12 @@ struct ArrowCurve {
         return 0
     }
 }
+
+extension Span {
+    var isVertical: Bool { abs(end.y - start.y) > abs(end.x - start.x) }
+
+    /// 가로나 세로로 놓인 `s` 의 방향을 벗어나지 않게 `p` 를 옮긴다.
+    static func aligned(_ p: CGPoint, to s: Span) -> CGPoint {
+        s.isVertical ? CGPoint(x: s.start.x, y: p.y) : CGPoint(x: p.x, y: s.start.y)
+    }
+}

@@ -5,6 +5,10 @@ import InkoverCore
 @MainActor
 func startSelecting(_ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model
+    // 영역이 있으면 그 안의 주석보다 영역을 먼저 잡는다.
+    if !p.shift, !p.option, let region = model.region, let part = RegionPart(of: region, at: p.point, reach: host.screenLength(8)) {
+        return EditRegionGesture(model, region, part, from: p.point)
+    }
     model.region = nil
     guard let a = model.hit(p.point) else {
         if p.shift { return MarqueeGesture(model, from: p.point) }
@@ -119,27 +123,6 @@ final class MarqueeGesture: Gesture {
         let box = Span(from, p.point).rect
         marquee = box
         model.selection = keeping.union(model.touching(box))
-    }
-}
-
-/// 자르기·가리기에 쓸 영역 고르기. 작업 영역 안의 정수 픽셀로 맞춘다.
-final class RegionGesture: Gesture {
-    private let model: EditorModel
-    private let from: CGPoint
-
-    init(_ model: EditorModel, from p: CGPoint) {
-        self.model = model
-        from = Self.clamp(p, to: model.visibleRect)
-    }
-
-    func drag(to p: Pointer) {
-        let to = Self.clamp(p.shift ? constrain(p.point, from: from, kind: .rectangle) : p.point, to: model.visibleRect)
-        let r = Span(from, to).rect.integral.intersection(model.visibleRect)
-        model.region = min(r.width, r.height) >= 4 ? r : nil
-    }
-
-    private static func clamp(_ p: CGPoint, to r: CGRect) -> CGPoint {
-        CGPoint(x: min(max(p.x, r.minX), r.maxX), y: min(max(p.y, r.minY), r.maxY))
     }
 }
 

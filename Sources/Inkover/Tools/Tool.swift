@@ -23,6 +23,8 @@ enum Tool: Hashable, CaseIterable {
             case .number: return (8, "C")
             case .pixelate: return (35, "P")
             case .blur: return (11, "B")
+            case .erase: return (14, "E")
+            case .ruler: return (34, "I")
             case .redact: return (7, "X")
             }
         }
@@ -44,6 +46,8 @@ enum Tool: Hashable, CaseIterable {
             case .number: return "번호"
             case .pixelate: return "픽셀화"
             case .blur: return "블러"
+            case .erase: return "지우기"
+            case .ruler: return "자"
             case .redact: return "단색으로 가리기"
             }
         }
@@ -65,6 +69,8 @@ enum Tool: Hashable, CaseIterable {
             case .number: return "1.circle"
             case .pixelate: return "squareshape.split.3x3"
             case .blur: return "drop"
+            case .erase: return "eraser"
+            case .ruler: return "ruler"
             case .redact: return "rectangle.fill"
             }
         }

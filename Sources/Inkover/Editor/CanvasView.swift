@@ -10,6 +10,10 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     var onOpenPasteboard: ((NSPasteboard) -> Void)?
 
     private var gesture: Gesture?
+    /// 누르고 있는 키로 켠 자나 가이드
+    private var held: (code: UInt16, probe: Probe)?
+    /// 마우스가 있는 이미지 좌표
+    private var hover: CGPoint?
     /// 뷰 좌표를 정할 때 쓰는 작업 영역. 드래그 중에 영역이 넓어져도 좌표가 흔들리지 않게 고정해 둔다.
     private var layoutRect = CGRect.zero
     /// 작업 영역의 왼쪽 위가 놓인 뷰 좌표
@@ -43,7 +47,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private func modelChanged() {
         layoutCanvas()
         styleTextEditor()
-        window?.invalidateCursorRects(for: self)
+        updateCursor()
         needsDisplay = true
     }
 
@@ -98,6 +102,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         scroll.contentView.postsFrameChangedNotifications = true
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(layoutCanvas), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        center.addObserver(self, selector: #selector(releaseProbe), name: NSWindow.didResignKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(layoutCanvas), name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
     }
 
@@ -134,6 +139,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         model.renderer.draw(model.state, in: ctx, hiding: editingID)
         if editingID == nil { drawSelection(ctx) }
         drawRegion(ctx, model.visibleRect)
+        drawProbe(ctx)
         if let marquee = gesture?.marquee {
             ctx.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor)
             ctx.fill(marquee)
@@ -173,10 +179,113 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         ctx.setStrokeColor(.white)
         ctx.setLineWidth(screenLength(1))
         ctx.stroke(region)
+        let r = screenLength(3.5)
+        ctx.setFillColor(.white)
+        for x in [region.minX, region.midX, region.maxX] {
+            for y in [region.minY, region.midY, region.maxY] where (x, y) != (region.midX, region.midY) {
+                if x == region.midX, region.width < screenLength(40) { continue }
+                if y == region.midY, region.height < screenLength(40) { continue }
+                ctx.fill(CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+            }
+        }
+        let k = model.style.usesPixels ? 1 : model.scale
+        func number(_ v: CGFloat) -> String { String(format: v / k == (v / k).rounded() ? "%.0f" : "%.1f", v / k) }
+        drawLabel("\(number(region.width)) × \(number(region.height))", below: CGPoint(x: region.midX, y: region.maxY + screenLength(6)), ctx)
     }
 
-    override func resetCursorRects() {
-        addCursorRect(visibleRect, cursor: model.tool == .select ? .arrow : model.tool == .draw(.text) ? .iBeam : .crosshair)
+    private func drawLabel(_ string: String, below p: CGPoint, swatch: InkColor? = nil, _ ctx: CGContext) {
+        let text = NSAttributedString(string: string, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: screenLength(11), weight: .medium), .foregroundColor: NSColor.white,
+        ])
+        let size = text.size(), pad = screenLength(5), side = swatch == nil ? 0 : size.height
+        let box = CGRect(x: p.x - size.width / 2 - pad - side / 2, y: p.y, width: size.width + pad * 2 + side, height: size.height + pad)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.75).cgColor)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: pad, cornerHeight: pad, transform: nil))
+        ctx.fillPath()
+        if let swatch {
+            ctx.setFillColor(swatch.nsColor.cgColor)
+            ctx.fill(CGRect(x: box.minX + pad * 0.7, y: box.minY + pad * 0.7, width: side * 0.8, height: box.height - pad * 1.4))
+        }
+        text.draw(at: CGPoint(x: box.minX + pad + side, y: box.minY + pad / 2))
+    }
+
+    // MARK: 자와 가이드
+
+    /// 지금 마우스 위치에 보여 줄 것. 자 도구를 쓰는 중이면 키를 누르지 않아도 보인다.
+    private var probe: Probe? {
+        guard gesture == nil, editingID == nil else { return nil }
+        if let held { return held.probe }
+        return model.tool == .draw(.ruler) && model.selection.isEmpty ? .ruler(model.rulerAxis) : nil
+    }
+
+    private func drawProbe(_ ctx: CGContext) {
+        guard let probe, let hover else { return }
+        model.renderer.drawPreview(model.preview(probe, at: hover), in: ctx)
+        if case .ruler = probe, let color = model.inspector?.color(at: hover) {
+            drawLabel(model.colorFormat.string(color), below: CGPoint(x: hover.x + screenLength(60), y: hover.y + screenLength(18)), swatch: color, ctx)
+        }
+    }
+
+    @objc private func releaseProbe() {
+        guard held != nil else { return }
+        held = nil
+        needsDisplay = true
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if held?.code == event.keyCode { releaseProbe() } else { super.keyUp(with: event) }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        if case .guide = held?.probe, !event.modifierFlags.contains(.option) { releaseProbe() }
+        super.flagsChanged(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        releaseProbe()
+        return super.resignFirstResponder()
+    }
+
+    // MARK: 마우스 모양
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect],
+                                       owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseMoved(with event: NSEvent) {
+        hover = imagePoint(event)
+        updateCursor()
+        if probe != nil { needsDisplay = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover = nil
+        if probe != nil { needsDisplay = true }
+    }
+
+    override func cursorUpdate(with event: NSEvent) { updateCursor() }
+
+    private func updateCursor() {
+        // 글자 입력창 위에서는 입력창이 모양을 정한다.
+        guard let hover, window?.isKeyWindow == true, textEditor?.frame.contains(viewPoint(hover)) != true else { return }
+        cursor(at: hover).set()
+    }
+
+    private func cursor(at p: CGPoint) -> NSCursor {
+        guard held == nil else { return .crosshair }
+        guard model.tool == .select else { return model.tool == .draw(.text) ? .iBeam : .crosshair }
+        guard let region = model.region, let part = RegionPart(of: region, at: p, reach: screenLength(8)) else { return .arrow }
+        switch part {
+        case .inside: return .openHand
+        case .edge(_, nil): return .resizeLeftRight
+        case .edge(nil, _): return .resizeUpDown
+        case .edge: return .crosshair
+        }
     }
 
     // MARK: 마우스
@@ -188,11 +297,16 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             return
         }
         window?.makeFirstResponder(self)
+        if let held {
+            model.stamp(held.probe, at: imagePoint(event))
+            return
+        }
         gesture = startGesture(pointer(event), in: self)
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
+        hover = imagePoint(event)
         gesture?.drag(to: pointer(event))
         needsDisplay = true
     }
@@ -214,12 +328,22 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     // MARK: 키보드
 
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection([.command, .control, .option])
-        guard flags.isEmpty, gesture == nil,
-              let command = KeyMap.command(for: event.keyCode, shift: event.modifierFlags.contains(.shift),
-                                           hasRegion: model.region != nil, selected: model.selected?.kind)
+        // 자를 켠 채 누르고 있으면 같은 키가 되풀이해서 온다.
+        if held?.code == event.keyCode { return }
+        let flags = event.modifierFlags
+        guard !flags.contains(.control), gesture == nil,
+              let command = KeyMap.command(for: event.keyCode, KeyContext(
+                  shift: flags.contains(.shift), option: flags.contains(.option), command: flags.contains(.command),
+                  hasRegion: model.region != nil, hasSelection: !model.selection.isEmpty, selected: model.selected?.kind))
         else { return super.keyDown(with: event) }
-        perform(command)
+        if case .hold(let probe) = command {
+            held = (event.keyCode, probe)
+            if hover == nil, let window { hover = imagePoint(inView: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+            updateCursor()
+            needsDisplay = true
+        } else {
+            perform(command)
+        }
     }
 
     private func perform(_ command: KeyCommand) {
@@ -236,6 +360,14 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         case .color(let color): model.setColor(color)
         case .number(let digit): model.typeNumber(digit)
         case .dim(let dim): model.setSpotlightDim(dim)
+        case .moveRegion(let dx, let dy): if let r = model.region { model.moveRegion(r, dx: dx, dy: dy) }
+        case .resizeRegion(let dx, let dy):
+            if let r = model.region { model.setRegion(CGRect(x: r.minX, y: r.minY, width: max(r.width + dx, 4), height: max(r.height + dy, 4))) }
+        case .growRegion(let d): if let r = model.region, min(r.width, r.height) + d * 2 >= 4 { model.setRegion(r.insetBy(dx: -d, dy: -d)) }
+        case .copyAverageColor: copyAverageColor()
+        case .copyColor: copyColor(hover.flatMap { model.inspector?.color(at: $0) })
+        case .copyTextColor: copyColor(hover.flatMap { model.inspector?.textColor(near: $0) })
+        case .hold: break // keyDown 이 처리한다.
         case .choose(.draw(let kind)) where kind.isCover && canConvert: model.convertSelection(toCover: kind)
         case .choose(let tool): choose(tool)
         }
@@ -265,6 +397,20 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             model.tool = tool
         }
         window?.makeFirstResponder(self)
+    }
+
+    func copyAverageColor() {
+        copyColor(model.region.flatMap { model.inspector?.average(in: $0) })
+        window?.makeFirstResponder(self)
+    }
+
+    /// 색을 글로 복사한다. 이미지를 내보낸 것이 아니므로 저장하지 않은 편집은 그대로 남아 있는 것으로 본다.
+    private func copyColor(_ color: InkColor?) {
+        guard let color else { return NSSound.beep() }
+        let text = model.colorFormat.string(color)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        model.show("\(text) 복사됨")
     }
 
     func cropToRegion() {

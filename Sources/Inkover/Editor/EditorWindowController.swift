@@ -47,6 +47,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             model: model,
             choose: { [weak self] in self?.canvas.choose($0) },
             chooseCover: { [weak self] in self?.canvas.chooseCover($0) },
+            copyAverageColor: { [weak self] in self?.canvas.copyAverageColor() },
             crop: { [weak self] in self?.canvas.cropToRegion() },
             fit: { [weak self] in self?.canvas.fitToContent() },
             save: { [weak self] in self?.saveDocument(nil) },

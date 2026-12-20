@@ -8,7 +8,9 @@ public struct Annotation: Identifiable, Equatable {
         case arrow(Span, bend: CGFloat)
         case line(Span)
         case rectangle(Span), ellipse(Span), highlight(Span), spotlight(Span)
-        case pixelate(Span), blur(Span), redact(Span)
+        case pixelate(Span), blur(Span), erase(Span), redact(Span)
+        /// 가로나 세로 길이를 재어 적은 자
+        case ruler(Span)
         case freehand([CGPoint])
         case text(String, at: CGPoint)
         /// `tail` 은 가리키는 삐침의 끝. 중심에서 떨어진 거리를 원의 반지름으로 나눈 값이라 크기를 바꿔도 모양이 유지된다.
@@ -28,7 +30,9 @@ public struct Annotation: Identifiable, Equatable {
             case .spotlight: self = .spotlight(span)
             case .pixelate: self = .pixelate(span)
             case .blur: self = .blur(span)
+            case .erase: self = .erase(span)
             case .redact: self = .redact(span)
+            case .ruler: self = .ruler(span)
             case .freehand: self = .freehand([span.start])
             case .text: self = .text("", at: span.start)
             case .number: self = .number(1, at: span.start, tail: Content.defaultTail)
@@ -38,27 +42,27 @@ public struct Annotation: Identifiable, Equatable {
 
     /// 내용 없이 종류만 가리킬 때 쓴다.
     public enum Kind: CaseIterable {
-        case arrow, line, rectangle, ellipse, freehand, text, number, highlight, spotlight, blur, pixelate, redact
+        case arrow, line, rectangle, ellipse, freehand, text, number, highlight, spotlight, ruler, blur, pixelate, erase, redact
 
         /// 아래에서 위로 그리는 순서. 픽셀 효과와 스포트라이트는 원본에 작용하므로 다른 주석보다 아래에 놓인다.
         public enum Layer: CaseIterable { case pixels, spotlight, shapes }
 
         public var layer: Layer {
             switch self {
-            case .blur, .pixelate: return .pixels
+            case .blur, .pixelate, .erase: return .pixels
             case .spotlight: return .spotlight
             default: return .shapes
             }
         }
 
         /// 내용을 덮어 가리는 종류. 서로 바꿀 수 있고, 선택한 영역에 바로 적용할 수 있다.
-        public static let covers: [Kind] = [.blur, .pixelate, .redact]
+        public static let covers: [Kind] = [.blur, .pixelate, .erase, .redact]
         public var isCover: Bool { Self.covers.contains(self) }
         public var isLine: Bool { self == .arrow || self == .line }
         public var canFill: Bool { self == .rectangle || self == .ellipse }
         public var canDash: Bool { isLine || canFill }
         public var usesColor: Bool { layer == .shapes }
-        public var usesSize: Bool { self != .highlight && self != .spotlight && self != .redact }
+        public var usesSize: Bool { self != .highlight && self != .spotlight && self != .redact && self != .erase }
     }
 
     public private(set) var id = UUID()
@@ -92,7 +96,9 @@ public struct Annotation: Identifiable, Equatable {
         case .spotlight: return .spotlight
         case .pixelate: return .pixelate
         case .blur: return .blur
+        case .erase: return .erase
         case .redact: return .redact
+        case .ruler: return .ruler
         case .freehand: return .freehand
         case .text: return .text
         case .number: return .number
@@ -106,7 +112,7 @@ public struct Annotation: Identifiable, Equatable {
         get {
             switch content {
             case .arrow(let s, _), .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s),
-                 .spotlight(let s), .pixelate(let s), .blur(let s), .redact(let s): return s
+                 .spotlight(let s), .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s): return s
             case .freehand, .text, .number: return nil
             }
         }
@@ -178,7 +184,7 @@ public struct Annotation: Identifiable, Equatable {
         case .arrow, .line, .freehand:
             return polyline?.bounds ?? .null
         case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
-             .pixelate(let s), .blur(let s), .redact(let s):
+             .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s):
             return s.rect
         }
     }
@@ -197,8 +203,10 @@ public struct Annotation: Identifiable, Equatable {
             return r.insetBy(dx: -half, dy: -half)
         case .number(_, _, let tail):
             return tail == nil ? r : r.insetBy(dx: -BadgeShape.tipRounding * style.badgeRadius(scale: scale), dy: -BadgeShape.tipRounding * style.badgeRadius(scale: scale))
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
             return r
+        case .ruler(let s):
+            return RulerShape(s, style: style, scale: scale).bounds
         }
     }
 
@@ -214,8 +222,10 @@ public struct Annotation: Identifiable, Equatable {
         case .number(_, let center, let tail):
             let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
             return shape.circle.intersects(box) || shape.tip.map { Polyline(points: [center, $0]).intersects(box) } ?? false
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
             return bounds(scale: scale).intersects(box)
+        case .ruler(let s):
+            return Polyline(points: [s.start, s.end]).intersects(box) || RulerShape(s, style: style, scale: scale).label.intersects(box)
         }
     }
 
@@ -225,6 +235,8 @@ public struct Annotation: Identifiable, Equatable {
         switch content {
         case .arrow, .line, .freehand:
             return (polyline?.distance(from: p) ?? .infinity) <= tolerance
+        case .ruler(let s):
+            return Polyline(points: [s.start, s.end]).distance(from: p) <= tolerance || RulerShape(s, style: style, scale: scale).label.contains(p)
         case .rectangle(let s):
             return s.rect.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
                 && !(isHollow && s.rect.insetBy(dx: tolerance, dy: tolerance).contains(p))
@@ -240,7 +252,7 @@ public struct Annotation: Identifiable, Equatable {
             let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
             return p.distance(to: center) <= shape.radius + 3 * scale
                 || shape.tip.map { Polyline(points: [center, $0]).distance(from: p) <= 4 * scale } ?? false
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
             return bounds(scale: scale).insetBy(dx: -3 * scale, dy: -3 * scale).contains(p)
         }
     }
@@ -270,10 +282,10 @@ public struct Annotation: Identifiable, Equatable {
         switch content {
         case .arrow(let s, let bend):
             return lineEnds(s) + [Handle(role: .bend, position: ArrowCurve(s, bend: bend).point(0.5), sideLength: s.length, anchor: nil)]
-        case .line(let s):
+        case .line(let s), .ruler(let s):
             return lineEnds(s)
         case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
-             .pixelate(let s), .blur(let s), .redact(let s):
+             .pixelate(let s), .blur(let s), .erase(let s), .redact(let s):
             return box(s, x: true, y: true, edges: true)
         case .freehand:
             // 가로나 세로로 폭이 없으면 그 방향으로는 늘릴 수 없다.
@@ -319,6 +331,8 @@ public struct Annotation: Identifiable, Equatable {
     public mutating func moveHandle(_ role: Handle.Role, to p: CGPoint, scale: CGFloat) {
         isClipped = false
         switch (role, content) {
+        case (.start, .ruler(let s)): content = .ruler(Span(Span.aligned(p, to: s), s.end))
+        case (.end, .ruler(let s)): content = .ruler(Span(s.start, Span.aligned(p, to: s)))
         case (.start, _): span = span.map { Span(p, $0.end) }
         case (.end, _): span = span.map { Span($0.start, p) }
         case (.bend, .arrow(let s, _)):
@@ -378,7 +392,7 @@ public struct Annotation: Identifiable, Equatable {
         case .number(let number, let p, let tail): content = .number(number, at: p + d, tail: tail)
         case .freehand(let points): content = .freehand(points.map { $0 + d })
         case .arrow(let s, _), .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s),
-             .spotlight(let s), .pixelate(let s), .blur(let s), .redact(let s):
+             .spotlight(let s), .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s):
             span = Span(s.start + d, s.end + d)
         }
     }

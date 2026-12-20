@@ -26,6 +26,15 @@ final class EditorModel: ObservableObject {
         didSet { if region != nil, !selection.isEmpty { selection = [] } }
     }
 
+    /// 자 도구로 잴 방향
+    @Published var rulerAxis = RulerAxis.both
+    @Published var colorFormat = ColorFormat(rawValue: UserDefaults.standard.string(forKey: "colorFormat") ?? "") ?? .hex {
+        didSet { UserDefaults.standard.set(colorFormat.rawValue, forKey: "colorFormat") }
+    }
+    /// 잠깐 보여 주는 알림
+    @Published private(set) var notice: String?
+    private var noticeCount = 0
+
     private var undoStack: [EditState] = []
     private var redoStack: [EditState] = []
     private var exported = EditState()
@@ -217,6 +226,68 @@ final class EditorModel: ObservableObject {
         return last.tail
     }
 
+    // MARK: 영역
+
+    /// 작업 영역 안의 정수 픽셀로 맞춘다. 너무 작으면 바꾸지 않고 false
+    @discardableResult
+    func setRegion(_ rect: CGRect) -> Bool {
+        let r = rect.intersection(visibleRect)
+        guard !r.isNull else { return false }
+        let new = CGRect(x: r.minX.rounded(), y: r.minY.rounded(), width: r.maxX.rounded() - r.minX.rounded(),
+                         height: r.maxY.rounded() - r.minY.rounded())
+        guard min(new.width, new.height) >= 4 else { return false }
+        region = new
+        return true
+    }
+
+    /// 크기를 유지한 채 작업 영역 안에서 옮긴다.
+    func moveRegion(_ r: CGRect, dx: CGFloat, dy: CGFloat) {
+        let v = visibleRect
+        setRegion(CGRect(x: min(max((r.minX + dx).rounded(), v.minX), v.maxX - r.width),
+                         y: min(max((r.minY + dy).rounded(), v.minY), v.maxY - r.height), width: r.width, height: r.height))
+    }
+
+    // MARK: 재기와 색
+
+    var inspector: Inspector? { renderer.inspector(for: state) }
+
+    /// `p` 에 놓일 자나 가이드
+    func preview(_ probe: Probe, at p: CGPoint) -> [Annotation] {
+        switch probe {
+        case .ruler(let axis):
+            guard let inspector else { return [] }
+            return axis.directions.compactMap { inspector.gap(at: p, vertical: $0) }.map { Annotation(.ruler, $0, style: style) }
+        case .guide(let vertical):
+            let r = renderer.sourceRect(for: state)
+            guard r.contains(p) else { return [] }
+            let line = vertical ? Span(CGPoint(x: p.x, y: r.minY), CGPoint(x: p.x, y: r.maxY))
+                                : Span(CGPoint(x: r.minX, y: p.y), CGPoint(x: r.maxX, y: p.y))
+            return [Annotation(.line, line, style: Style(color: style.color, size: 0))]
+        }
+    }
+
+    func stamp(_ probe: Probe, at p: CGPoint) {
+        let new = preview(probe, at: p)
+        if !new.isEmpty { edit { $0.annotations += new } }
+    }
+
+    /// 영역의 가로와 세로 길이를 아래와 오른쪽에 자로 남긴다.
+    func stampRegionSize() {
+        guard let r = region else { return }
+        let new = [Span(CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)),
+                   Span(CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY))].map { Annotation(.ruler, $0, style: style) }
+        edit { $0.annotations += new }
+    }
+
+    func show(_ text: String) {
+        notice = text
+        noticeCount += 1
+        let count = noticeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated { if self?.noticeCount == count { self?.notice = nil } }
+        }
+    }
+
     // MARK: 영역 명령
 
     func cropToRegion() {
@@ -253,7 +324,7 @@ final class EditorModel: ObservableObject {
     var canFit: Bool {
         if region != nil { return true }
         switch selected?.kind {
-        case .rectangle, .highlight, .spotlight, .pixelate, .blur, .redact: return true
+        case .rectangle, .highlight, .spotlight, .pixelate, .blur, .erase, .redact: return true
         default: return false
         }
     }

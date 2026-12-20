@@ -24,9 +24,11 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
         model.updateLive { $0.annotations.append(a) }
         model.selection = [a.id]
         return MoveGesture(model, from: p.point, undoingTo: old)
+    case .ruler:
+        return RulerGesture(model, from: p.point)
     case .freehand:
         return FreehandGesture(model, from: p.point)
-    case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .redact, .pixelate, .blur:
+    case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .redact, .erase, .pixelate, .blur:
         return CreateGesture(model, kind, from: p.point)
     }
 }
@@ -91,4 +93,37 @@ final class FreehandGesture: Gesture {
 
     /// 글씨처럼 이어 그릴 때 획마다 선택 상자가 나타나지 않도록 선택하지 않는다.
     func end() { model.record(since: old) }
+}
+
+/// 누르면 그 자리의 간격을 재고, 끌면 끈 만큼을 가로나 세로로 잰다.
+final class RulerGesture: Gesture {
+    private let model: EditorModel
+    private let old: EditState
+    private let from: CGPoint
+    private var id: Annotation.ID?
+
+    init(_ model: EditorModel, from p: CGPoint) {
+        self.model = model
+        old = model.state
+        from = CGPoint(x: p.x.rounded(), y: p.y.rounded())
+        model.selection = []
+    }
+
+    func drag(to p: Pointer) {
+        let d = CGPoint(x: abs(p.point.x - from.x), y: abs(p.point.y - from.y))
+        guard id != nil || max(d.x, d.y) >= 3 * model.scale else { return }
+        let end = d.x >= d.y ? CGPoint(x: p.point.x.rounded(), y: from.y) : CGPoint(x: from.x, y: p.point.y.rounded())
+        guard end != from else { return }
+        if let id {
+            model.update(id) { $0.span = Span(from, end) }
+        } else {
+            let a = Annotation(.ruler, Span(from, end), style: model.style)
+            id = a.id
+            model.updateLive { $0.annotations.append(a) }
+        }
+    }
+
+    func end() {
+        if id == nil { model.stamp(.ruler(model.rulerAxis), at: from) } else { model.record(since: old) }
+    }
 }
