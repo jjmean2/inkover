@@ -76,7 +76,15 @@ final class InkoverTests: XCTestCase {
             context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!)
     }
 
-    private func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    /// 앞서 예약된 화면 갱신이 모두 끝날 때까지 기다린다.
+    private func settle() {
+        for _ in 0..<2 {
+            var isDone = false
+            DispatchQueue.main.async { isDone = true }
+            let limit = Date().addingTimeInterval(5)
+            while !isDone, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+    }
 
     func testCopyKeepsPixelsAndRetinaScale() throws {
         let e = editor()
@@ -678,7 +686,8 @@ final class InkoverTests: XCTestCase {
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
         let span = Span(CGPoint(x: 420, y: 380), CGPoint(x: 180, y: 250))
-        for content in [.arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
+        for content in [.number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: CGPoint(x: -2, y: 1)),
+                        .number(42, at: span.end, tail: Annotation.Content.defaultTail), .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
                         .freehand([CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 380), CGPoint(x: 400, y: 220)])] as [Annotation.Content] {
             for size in [0, 4] as [CGFloat] {
                 var state = EditState()
@@ -701,7 +710,7 @@ final class InkoverTests: XCTestCase {
         let e = editor()
         key(e, 15)
         drag(e, 50, 50, 250, 200)
-        XCTAssertEqual(e.model.selected?.handles.count, 8)
+        XCTAssertEqual(e.model.selected?.handles(scale: 2).count, 8)
         drag(e, 250, 125, 300, 300) // 오른쪽 변
         XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 100, y: 100, width: 500, height: 300))
         drag(e, 175, 50, 10, 80) // 윗변
@@ -710,6 +719,79 @@ final class InkoverTests: XCTestCase {
         key(e, 15)
         drag(e, 400, 50, 420, 70)
         XCTAssertEqual(visibleHandles(of: e.model.selected!, in: e.canvas).count, 4)
+    }
+
+    func testTextHandleChangesFontSize() {
+        let e = editor()
+        key(e, 17)
+        mouse(e, .leftMouseDown, 100, 100)
+        (e.window!.firstResponder as! NSTextView).insertText("글자 크기", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.canvas.commitText()
+        settle()
+        let old = e.model.selected!, before = old.bounds(scale: 2)
+        XCTAssertEqual(visibleHandles(of: old, in: e.canvas).count, 4)
+        // 왼쪽 위 손잡이를 끌면 오른쪽 아래가 제자리에 있다.
+        let h = visibleHandles(of: old, in: e.canvas)[0].position
+        drag(e, h.x / 2, h.y / 2, h.x / 2 - before.width / 4, h.y / 2 - before.height / 4)
+        let after = e.model.selected!.bounds(scale: 2)
+        XCTAssertEqual(after.width / before.width, 1.5, accuracy: 0.05)
+        XCTAssertEqual(after.maxX, before.maxX, accuracy: 0.01)
+        XCTAssertEqual(after.maxY, before.maxY, accuracy: 0.01)
+        XCTAssertEqual(e.model.style.size, e.model.selected!.style.size)
+        XCTAssertEqual(e.model.selected!.text, "글자 크기")
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state.annotations, [old])
+    }
+
+    func testFreehandScalesAndSurvivesZeroWidth() {
+        let points = [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 300), CGPoint(x: 300, y: 200)]
+        let e = editor()
+        e.model.edit { $0.annotations = [Annotation(.freehand(points))] }
+        e.model.tool = .select
+        e.model.selectAll()
+        let h = visibleHandles(of: e.model.selected!, in: e.canvas).first { $0.role == .box(x: .end, y: nil) }!.position
+        mouse(e, .leftMouseDown, h.x / 2, h.y / 2)
+        mouse(e, .leftMouseDragged, h.x / 2 - 100, h.y / 2) // 폭 0
+        mouse(e, .leftMouseDragged, h.x / 2 + 100, h.y / 2) // 두 배
+        mouse(e, .leftMouseUp, h.x / 2 + 100, h.y / 2)
+        XCTAssertEqual(e.model.state.annotations[0].content, .freehand([CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 300), CGPoint(x: 500, y: 200)]))
+        // 점과 곧은 선
+        XCTAssertTrue(Annotation(.freehand([points[0]])).handles(scale: 1).isEmpty)
+        XCTAssertEqual(Annotation(.freehand([points[0], CGPoint(x: 300, y: 100)])).handles(scale: 1).map(\.role),
+                       [.box(x: .start, y: nil), .box(x: .end, y: nil)])
+    }
+
+    func testNumberTail() {
+        let e = editor()
+        key(e, 8)
+        drag(e, 100, 100, 100, 100)
+        XCTAssertEqual(e.model.state.annotations[0].tail, CGPoint(x: 0, y: 1.5))
+        let r = e.model.style.badgeRadius(scale: 1)
+        drag(e, 100, 100 + r * 1.5, 100 + r * 3, 100)
+        XCTAssertEqual(e.model.state.annotations.count, 1)
+        XCTAssertEqual(e.model.state.annotations[0].tail!.x, 3, accuracy: 0.001)
+        XCTAssertEqual(e.model.state.annotations[0].tail!.y, 0, accuracy: 0.001)
+        key(e, 23)
+        XCTAssertEqual(e.model.state.annotations[0].number, 5)
+        XCTAssertNotNil(e.model.state.annotations[0].tail, "번호를 바꿔도 삐침은 남는다")
+        XCTAssertNotNil(e.model.hit(CGPoint(x: (100 + r * 2.5) * 2, y: 200)))
+        drag(e, 200, 200, 200, 200)
+        XCTAssertEqual(e.model.state.annotations[1].tail, e.model.state.annotations[0].tail, "다음 번호는 같은 방향")
+        drag(e, 200 + r * 3, 200, 200, 200)
+        XCTAssertNil(e.model.state.annotations[1].tail, "원 안에 놓으면 없어진다")
+        drag(e, 200, 200 + r * 1.5, 200, 200 + r * 2)
+        XCTAssertNotNil(e.model.state.annotations[1].tail, "없어진 삐침도 다시 끌어낸다")
+    }
+
+    func testHandleInGroupChangesOnlyItsAnnotation() {
+        let e = threeBoxes()
+        e.canvas.selectAll(nil)
+        let before = e.model.state.annotations
+        drag(e, 190, 90, 200, 120) // 두 번째 상자의 모서리
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect, CGRect(x: 300, y: 100, width: 100, height: 140))
+        XCTAssertEqual(e.model.state.annotations[0], before[0])
+        XCTAssertEqual(e.model.state.annotations[2], before[2])
+        XCTAssertEqual(e.model.selection.count, 3)
     }
 
     func testCoversConvertIntoEachOther() {
@@ -844,6 +926,24 @@ final class InkoverTests: XCTestCase {
         try snap(e, "tool-shapes.png")
         key(e, 11); drag(e, 20, 10, 200, 40)
         try snap(e, "tool-cover.png")
+
+        let n = editor()
+        key(n, 8)
+        for (i, tail) in [CGPoint(x: 0, y: 1.5), CGPoint(x: 1.5, y: 0), CGPoint(x: -2, y: -2), CGPoint(x: 4, y: 1)].enumerated() {
+            drag(n, 80 + CGFloat(i) * 110, 120, 80 + CGFloat(i) * 110, 120)
+            n.model.updateLive { $0.annotations[i].tail = tail }
+        }
+        n.model.setSize(4)
+        key(n, 0); drag(n, 60, 250, 250, 200)
+        key(n, 2)
+        mouse(n, .leftMouseDown, 300, 240)
+        for i in 1...40 { mouse(n, .leftMouseDragged, 300 + CGFloat(i) * 4, 240 + 25 * sin(CGFloat(i) / 4)) }
+        mouse(n, .leftMouseUp, 460, 240)
+        key(n, 17); mouse(n, .leftMouseDown, 100, 320)
+        (n.window!.firstResponder as! NSTextView).insertText("텍스트 손잡이", replacementRange: NSRange(location: NSNotFound, length: 0))
+        n.canvas.commitText()
+        n.canvas.selectAll(nil)
+        try snap(n, "handles.png")
     }
 
     // MARK: 내용에 맞춤
@@ -948,6 +1048,8 @@ final class InkoverTests: XCTestCase {
         e.canvas.commitText()
         settle()
         try snap("committed.png")
+        // 삐침이 없던 때의 그림과 비교할 수 있게 뺀다.
+        e.model.updateLive { for i in $0.annotations.indices { $0.annotations[i].tail = nil } }
         try e.model.exportImage()!.pngData!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("export.png"))
     }
 }

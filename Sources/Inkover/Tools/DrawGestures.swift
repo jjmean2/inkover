@@ -20,7 +20,7 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
         host.beginText(a, undoingTo: old)
         return nil
     case .number:
-        let a = Annotation(.number(model.nextNumber, at: p.point), style: model.style)
+        let a = Annotation(.number(model.nextNumber, at: p.point, tail: model.nextTail), style: model.style)
         model.updateLive { $0.annotations.append(a) }
         model.selection = [a.id]
         return MoveGesture(model, from: p.point, undoingTo: old)

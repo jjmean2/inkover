@@ -37,16 +37,26 @@ protocol GestureHost: AnyObject {
 /// 작은 주석에서는 변 가운데 손잡이가 모서리 손잡이나 이동을 가로막지 않게 뺀다.
 @MainActor
 func visibleHandles(of a: Annotation, in host: GestureHost) -> [Annotation.Handle] {
-    a.handles.filter { ($0.sideLength ?? .infinity) >= host.screenLength(40) }
+    let handles = a.handles(scale: host.model.scale).filter { ($0.sideLength ?? .infinity) >= host.screenLength(40) }
+    guard a.kind == .text || a.kind == .freehand else { return handles }
+    // 몸통을 잡아 옮길 자리가 남게 조금 바깥에 둔다.
+    let out = host.screenLength(6) + (a.kind == .freehand ? a.style.lineWidth(scale: host.model.scale) / 2 : 0)
+    return handles.map { handle in
+        guard case .box(let x, let y) = handle.role else { return handle }
+        func shift(_ e: Annotation.Handle.Edge?) -> CGFloat { e == nil ? 0 : e == .start ? -out : out }
+        return handle.moved(to: CGPoint(x: handle.position.x + shift(x), y: handle.position.y + shift(y)))
+    }
 }
 
 /// 누른 곳과 지금 도구에 맞는 동작을 시작한다.
 @MainActor
 func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model
-    if let a = model.selected,
-       let handle = visibleHandles(of: a, in: host).first(where: { $0.position.distance(to: p.point) <= host.screenLength(8) }) {
-        return HandleGesture(model, a, handle)
+    // 여러 개를 골랐어도 손잡이는 그것이 달린 주석만 바꾼다. 겹치면 위에 있는 주석이 먼저다.
+    for a in model.selectedAll.reversed() {
+        if let handle = visibleHandles(of: a, in: host).first(where: { $0.position.distance(to: p.point) <= host.screenLength(8) }) {
+            return HandleGesture(model, a, handle, from: p.point)
+        }
     }
     // 다른 도구를 쓰는 중에도 ⌘ 를 누르면 선택 도구처럼 동작한다.
     guard !p.command, case .draw(let kind) = model.tool else { return startSelecting(p, in: host) }

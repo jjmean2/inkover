@@ -121,8 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    @objc func toggleSelectionBox(_ sender: Any?) {
+        let key = CanvasView.selectionBoxKey
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
+        editors.forEach { $0.canvas.needsDisplay = true }
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLoginItem(_:)) { item.state = loginItem.isEnabled ? .on : .off }
+        if item.action == #selector(toggleSelectionBox(_:)) {
+            item.state = UserDefaults.standard.bool(forKey: CanvasView.selectionBoxKey) ? .on : .off
+        }
         return true
     }
 
@@ -189,6 +198,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("축소", #selector(CanvasView.zoomOut(_:)), "-"),
             item("실제 크기", #selector(CanvasView.actualSize(_:)), "0"),
             item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
+            .separator(),
+            item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main
     }

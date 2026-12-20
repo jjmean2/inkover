@@ -16,6 +16,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private(set) var contentOrigin = CGPoint.zero
     /// 처음 열 때 이미지 둘레에 보이는 여백
     static let gutter: CGFloat = 32
+    /// 선택한 주석에 손잡이와 함께 상자도 그리는 설정
+    static let selectionBoxKey = "showsSelectionBox"
     private var textEditor: InlineTextView?
     private var editingID: Annotation.ID?
     private var textEditOld = EditState()
@@ -145,18 +147,20 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private func drawSelection(_ ctx: CGContext) {
         ctx.setLineWidth(screenLength(1.5))
         ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
-        for a in model.selectedAll where model.selection.count > 1 || a.handles.isEmpty {
-            let pad = screenLength(3)
-            ctx.stroke(a.paintBounds(scale: model.scale).insetBy(dx: -pad, dy: -pad))
-        }
-        // 크기 조절은 하나만 선택했을 때 한다.
-        guard let a = model.selected else { return }
-        let r = screenLength(4.5)
-        for h in visibleHandles(of: a, in: self) {
-            let box = CGRect(x: h.position.x - r, y: h.position.y - r, width: r * 2, height: r * 2)
-            ctx.setFillColor(.white)
-            ctx.fillEllipse(in: box)
-            ctx.strokeEllipse(in: box)
+        let r = screenLength(4.5), showsBox = UserDefaults.standard.bool(forKey: Self.selectionBoxKey)
+        for a in model.selectedAll {
+            let handles = visibleHandles(of: a, in: self)
+            // 손잡이가 없으면 무엇이 선택되었는지 알 수 없으므로 상자를 그린다.
+            if showsBox || handles.isEmpty {
+                let pad = screenLength(3)
+                ctx.stroke(a.paintBounds(scale: model.scale).insetBy(dx: -pad, dy: -pad))
+            }
+            for h in handles {
+                let box = CGRect(x: h.position.x - r, y: h.position.y - r, width: r * 2, height: r * 2)
+                ctx.setFillColor(.white)
+                ctx.fillEllipse(in: box)
+                ctx.strokeEllipse(in: box)
+            }
         }
     }
 

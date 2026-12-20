@@ -59,9 +59,16 @@ extension Renderer {
         case .redact(let s):
             // 경계가 반투명해지지 않도록 픽셀에 맞춘다.
             ctx.fill(s.rect.integral)
-        case .number(let number, _):
-            let r = a.bounds(scale: scale)
+        case .number(let number, let center, let tail):
+            let shape = BadgeShape(center: center, radius: a.style.badgeRadius(scale: scale), tail: tail)
+            let r = shape.circle
             ctx.fillEllipse(in: r)
+            if let path = shape.tailPath {
+                // 테두리를 함께 그어 뾰족한 끝을 둥글린다.
+                ctx.setLineWidth(shape.radius * BadgeShape.tipRounding * 2)
+                ctx.addPath(path)
+                ctx.drawPath(using: .fillStroke)
+            }
             let text = NSAttributedString(string: "\(number)", attributes: [
                 .font: NSFont.systemFont(ofSize: r.width * (number > 99 ? 0.42 : 0.58), weight: .bold),
                 .foregroundColor: a.style.color.contrasting,

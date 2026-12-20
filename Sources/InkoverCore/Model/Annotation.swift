@@ -11,7 +11,11 @@ public struct Annotation: Identifiable, Equatable {
         case pixelate(Span), blur(Span), redact(Span)
         case freehand([CGPoint])
         case text(String, at: CGPoint)
-        case number(Int, at: CGPoint)
+        /// `tail` 은 가리키는 삐침의 끝. 중심에서 떨어진 거리를 원의 반지름으로 나눈 값이라 크기를 바꿔도 모양이 유지된다.
+        case number(Int, at: CGPoint, tail: CGPoint?)
+
+        /// 새 번호가 아래를 가리키는 삐침
+        public static let defaultTail = CGPoint(x: 0, y: 1.5)
 
         /// 도구로 막 그리기 시작한 내용
         public init(_ kind: Kind, _ span: Span) {
@@ -27,7 +31,7 @@ public struct Annotation: Identifiable, Equatable {
             case .redact: self = .redact(span)
             case .freehand: self = .freehand([span.start])
             case .text: self = .text("", at: span.start)
-            case .number: self = .number(1, at: span.start)
+            case .number: self = .number(1, at: span.start, tail: Content.defaultTail)
             }
         }
     }
@@ -124,11 +128,22 @@ public struct Annotation: Identifiable, Equatable {
 
     public var number: Int? {
         get {
-            if case .number(let number, _) = content { return number }
+            if case .number(let number, _, _) = content { return number }
             return nil
         }
         set {
-            if case .number(_, let center) = content, let newValue { content = .number(newValue, at: center) }
+            if case .number(_, let center, let tail) = content, let newValue { content = .number(newValue, at: center, tail: tail) }
+        }
+    }
+
+    /// 번호의 삐침. 번호가 아니면 nil 이고, 넣어도 바뀌지 않는다.
+    public var tail: CGPoint? {
+        get {
+            if case .number(_, _, let tail) = content { return tail }
+            return nil
+        }
+        set {
+            if case .number(let number, let center, _) = content { content = .number(number, at: center, tail: newValue) }
         }
     }
 
@@ -157,9 +172,9 @@ public struct Annotation: Identifiable, Equatable {
             let size = NSAttributedString(string: text.isEmpty ? " " : text,
                                           attributes: [.font: style.font(scale: scale)]).size()
             return CGRect(origin: origin, size: size)
-        case .number(_, let center):
-            let r = style.badgeRadius(scale: scale)
-            return CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+        case .number(_, let center, let tail):
+            let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
+            return shape.tip.map { shape.circle.union(CGRect(origin: $0, size: .zero)) } ?? shape.circle
         case .arrow, .line, .freehand:
             return polyline?.bounds ?? .null
         case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
@@ -180,7 +195,9 @@ public struct Annotation: Identifiable, Equatable {
             return shape.shaft.map { $0.boundingBoxOfPath.insetBy(dx: -half, dy: -half).union(head) } ?? head
         case .line, .rectangle, .ellipse, .freehand:
             return r.insetBy(dx: -half, dy: -half)
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text, .number:
+        case .number(_, _, let tail):
+            return tail == nil ? r : r.insetBy(dx: -BadgeShape.tipRounding * style.badgeRadius(scale: scale), dy: -BadgeShape.tipRounding * style.badgeRadius(scale: scale))
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
             return r
         }
     }
@@ -194,7 +211,10 @@ public struct Annotation: Identifiable, Equatable {
             return polyline?.intersects(box) ?? false
         case .rectangle(let s), .ellipse(let s):
             return paintBounds(scale: scale).intersects(box) && (style.fill != .none || !s.rect.contains(box))
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text, .number:
+        case .number(_, let center, let tail):
+            let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
+            return shape.circle.intersects(box) || shape.tip.map { Polyline(points: [center, $0]).intersects(box) } ?? false
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
             return bounds(scale: scale).intersects(box)
         }
     }
@@ -216,7 +236,11 @@ public struct Annotation: Identifiable, Equatable {
             }
             return inside(s.rect.insetBy(dx: -tolerance, dy: -tolerance))
                 && !(isHollow && inside(s.rect.insetBy(dx: tolerance, dy: tolerance)))
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .text, .number:
+        case .number(_, let center, let tail):
+            let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
+            return p.distance(to: center) <= shape.radius + 3 * scale
+                || shape.tip.map { Polyline(points: [center, $0]).distance(from: p) <= 4 * scale } ?? false
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .text:
             return bounds(scale: scale).insetBy(dx: -3 * scale, dy: -3 * scale).contains(p)
         }
     }
@@ -226,7 +250,7 @@ public struct Annotation: Identifiable, Equatable {
     public struct Handle: Equatable {
         public enum Edge { case start, end }
         public enum Role: Equatable {
-            case start, end, bend
+            case start, end, bend, tail
             /// 상자에서 움직일 변. 변 가운데 손잡이는 한쪽이 nil 이다.
             case box(x: Edge?, y: Edge?)
         }
@@ -237,51 +261,113 @@ public struct Annotation: Identifiable, Equatable {
         public let sideLength: CGFloat?
         /// 끌 때 움직이지 않는 맞은편 점. ⇧ 로 비율이나 각도를 맞출 수 없는 손잡이는 nil
         public let anchor: CGPoint?
+
+        /// 화면에 보이는 위치만 바꾼다.
+        public func moved(to p: CGPoint) -> Handle { Handle(role: role, position: p, sideLength: sideLength, anchor: anchor) }
     }
 
-    public var handles: [Handle] {
-        guard let s = span else { return [] }
-        if kind.isLine {
-            var result = [Handle(role: .start, position: s.start, sideLength: nil, anchor: s.end),
-                          Handle(role: .end, position: s.end, sideLength: nil, anchor: s.start)]
-            if case .arrow(_, let bend) = content {
-                result.append(Handle(role: .bend, position: ArrowCurve(s, bend: bend).point(0.5), sideLength: s.length, anchor: nil))
-            }
-            return result
+    public func handles(scale: CGFloat) -> [Handle] {
+        switch content {
+        case .arrow(let s, let bend):
+            return lineEnds(s) + [Handle(role: .bend, position: ArrowCurve(s, bend: bend).point(0.5), sideLength: s.length, anchor: nil)]
+        case .line(let s):
+            return lineEnds(s)
+        case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
+             .pixelate(let s), .blur(let s), .redact(let s):
+            return box(s, x: true, y: true, edges: true)
+        case .freehand:
+            // 가로나 세로로 폭이 없으면 그 방향으로는 늘릴 수 없다.
+            let r = bounds(scale: scale)
+            return box(Span(r), x: r.width >= scale, y: r.height >= scale, edges: true)
+        case .text:
+            return box(Span(bounds(scale: scale)), x: true, y: true, edges: false)
+        case .number(_, let center, let tail):
+            // 삐침이 없을 때도 다시 끌어낼 수 있게 기본 위치에 손잡이를 둔다.
+            let position = center + (tail ?? Content.defaultTail) * style.badgeRadius(scale: scale)
+            return [Handle(role: .tail, position: position, sideLength: nil, anchor: nil)]
         }
+    }
+
+    private func lineEnds(_ s: Span) -> [Handle] {
+        [Handle(role: .start, position: s.start, sideLength: nil, anchor: s.end),
+         Handle(role: .end, position: s.end, sideLength: nil, anchor: s.start)]
+    }
+
+    private func box(_ s: Span, x canX: Bool, y canY: Bool, edges: Bool) -> [Handle] {
         func at(_ x: Handle.Edge?, _ y: Handle.Edge?) -> CGPoint {
             func pick(_ e: Handle.Edge?, _ a: CGFloat, _ b: CGFloat) -> CGFloat { e == nil ? (a + b) / 2 : e == .start ? a : b }
             return CGPoint(x: pick(x, s.start.x, s.end.x), y: pick(y, s.start.y, s.end.y))
         }
-        let corners: [(Handle.Edge, Handle.Edge)] = [(.start, .start), (.end, .end), (.start, .end), (.end, .start)]
-        let edges: [(Handle.Edge?, Handle.Edge?)] = [(nil, .start), (nil, .end), (.start, nil), (.end, nil)]
-        return corners.map { x, y in
-            Handle(role: .box(x: x, y: y), position: at(x, y), sideLength: nil,
-                   anchor: at(x == .start ? .end : .start, y == .start ? .end : .start))
-        } + edges.map { x, y in
-            Handle(role: .box(x: x, y: y), position: at(x, y), sideLength: x == nil ? s.rect.width : s.rect.height, anchor: nil)
+        var result: [Handle] = []
+        if canX, canY {
+            for (x, y) in [(.start, .start), (.end, .end), (.start, .end), (.end, .start)] as [(Handle.Edge, Handle.Edge)] {
+                result.append(Handle(role: .box(x: x, y: y), position: at(x, y), sideLength: nil,
+                                     anchor: at(x == .start ? .end : .start, y == .start ? .end : .start)))
+            }
         }
+        guard edges else { return result }
+        for y in [.start, .end] as [Handle.Edge] where canY {
+            result.append(Handle(role: .box(x: nil, y: y), position: at(nil, y), sideLength: canX ? s.rect.width : nil, anchor: nil))
+        }
+        for x in [.start, .end] as [Handle.Edge] where canX {
+            result.append(Handle(role: .box(x: x, y: nil), position: at(x, nil), sideLength: canY ? s.rect.height : nil, anchor: nil))
+        }
+        return result
     }
 
-    public mutating func moveHandle(_ role: Handle.Role, to p: CGPoint) {
-        guard var s = span else { return }
+    /// 손잡이를 `p` 로 옮긴다. 끄는 동안에는 매번 시작할 때의 주석에 대고 불러야 폭이 0 을 지나도 모양을 잃지 않는다.
+    public mutating func moveHandle(_ role: Handle.Role, to p: CGPoint, scale: CGFloat) {
         isClipped = false
-        switch role {
-        case .start: s.start = p
-        case .end: s.end = p
-        case .bend:
+        switch (role, content) {
+        case (.start, _): span = span.map { Span(p, $0.end) }
+        case (.end, _): span = span.map { Span($0.start, p) }
+        case (.bend, .arrow(let s, _)):
             let d = s.end - s.start, offset = p - (s.start + s.end) * 0.5
             let lengthSquared = d.x * d.x + d.y * d.y
             guard lengthSquared > 0 else { return }
             let bend = min(max((offset.y * d.x - offset.x * d.y) / lengthSquared, -2), 2)
             // 거의 곧으면 완전히 편다.
             content = .arrow(s, bend: abs(bend) < 0.03 ? 0 : bend)
-            return
-        case .box(let x, let y):
-            if x == .start { s.start.x = p.x } else if x == .end { s.end.x = p.x }
-            if y == .start { s.start.y = p.y } else if y == .end { s.end.y = p.y }
+        case (.tail, .number(_, let center, _)):
+            let offset = (p - center) * (1 / style.badgeRadius(scale: scale))
+            tail = hypot(offset.x, offset.y) < BadgeShape.minimumTail ? nil : offset
+        case (.box(let x, let y), .text):
+            resizeText(x, y, to: p, scale)
+        case (.box(let x, let y), .freehand(let points)):
+            let from = bounds(scale: scale), to = Self.moving(x, y, of: Span(from), to: p)
+            func map(_ v: CGFloat, _ low: CGFloat, _ length: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+                length > 0 ? a + (v - low) / length * (b - a) : v
+            }
+            content = .freehand(points.map {
+                CGPoint(x: map($0.x, from.minX, from.width, to.start.x, to.end.x), y: map($0.y, from.minY, from.height, to.start.y, to.end.y))
+            })
+        case (.box(let x, let y), _):
+            span = span.map { Self.moving(x, y, of: $0, to: p) }
+        case (.bend, _), (.tail, _):
+            break
         }
-        span = s
+    }
+
+    private static func moving(_ x: Handle.Edge?, _ y: Handle.Edge?, of s: Span, to p: CGPoint) -> Span {
+        var s = s
+        if x == .start { s.start.x = p.x } else if x == .end { s.end.x = p.x }
+        if y == .start { s.start.y = p.y } else if y == .end { s.end.y = p.y }
+        return s
+    }
+
+    /// 맞은편 모서리를 그대로 두고 글자 크기를 바꾼다.
+    private mutating func resizeText(_ x: Handle.Edge?, _ y: Handle.Edge?, to p: CGPoint, _ scale: CGFloat) {
+        guard case .text(let text, _) = content else { return }
+        let r = bounds(scale: scale)
+        let anchor = CGPoint(x: x == .start ? r.maxX : r.minX, y: y == .start ? r.maxY : r.minY)
+        let corner = CGPoint(x: x == .start ? r.minX : r.maxX, y: y == .start ? r.minY : r.maxY)
+        // 대각선 방향으로 얼마나 움직였는지만 본다.
+        let d = corner - anchor, q = p - anchor
+        let factor = (q.x * d.x + q.y * d.y) / max(d.x * d.x + d.y * d.y, 1)
+        style.size = Style.size(forFontSize: style.fontSize(scale: 1) * factor)
+        let new = bounds(scale: scale).size
+        content = .text(text, at: CGPoint(x: x == .start ? anchor.x - new.width : anchor.x,
+                                          y: y == .start ? anchor.y - new.height : anchor.y))
     }
 
     public mutating func translate(dx: CGFloat, dy: CGFloat) {
@@ -289,7 +375,7 @@ public struct Annotation: Identifiable, Equatable {
         let d = CGPoint(x: dx, y: dy)
         switch content {
         case .text(let text, let p): content = .text(text, at: p + d)
-        case .number(let number, let p): content = .number(number, at: p + d)
+        case .number(let number, let p, let tail): content = .number(number, at: p + d, tail: tail)
         case .freehand(let points): content = .freehand(points.map { $0 + d })
         case .arrow(let s, _), .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s),
              .spotlight(let s), .pixelate(let s), .blur(let s), .redact(let s):
@@ -324,5 +410,36 @@ struct ArrowShape {
         let reach = max(neck.distance(to: s.end), .ulpOfOne)
         let half = CGPoint(x: (s.end.x - neck.x) / reach * size * 0.5, y: (s.end.y - neck.y) / reach * size * 0.5)
         head = [s.end, CGPoint(x: neck.x - half.y, y: neck.y + half.x), CGPoint(x: neck.x + half.y, y: neck.y - half.x)]
+    }
+}
+
+/// 번호의 원과 삐침
+struct BadgeShape {
+    /// 삐침 끝을 둥글게 하는 반지름과 삐침으로 볼 최소 길이. 원의 반지름에 대한 비율
+    static let tipRounding: CGFloat = 0.08
+    static let minimumTail: CGFloat = 1.15
+
+    let center: CGPoint
+    let radius: CGFloat
+    let tail: CGPoint?
+
+    var circle: CGRect { CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2) }
+    var tip: CGPoint? { tail.map { center + $0 * radius } }
+
+    /// 원의 옆면에서 시작해 오목하게 좁아지는 삐침
+    var tailPath: CGPath? {
+        guard let tail, let tip else { return nil }
+        let length = hypot(tail.x, tail.y)
+        guard length > 0 else { return nil }
+        let along = tail * (1 / length), side = CGPoint(x: -along.y, y: along.x)
+        func point(_ a: CGFloat, _ s: CGFloat) -> CGPoint { center + (along * a + side * s) * radius }
+        let path = CGMutablePath()
+        // 시작점은 테두리 두께까지 원 안에 들어가게 해서 어깨가 튀어나오지 않게 한다.
+        let neck = 1 + (length - 1) * 0.25
+        path.move(to: point(0.5, 0.76))
+        path.addQuadCurve(to: tip, control: point(neck, 0.22))
+        path.addQuadCurve(to: point(0.5, -0.76), control: point(neck, -0.22))
+        path.closeSubpath()
+        return path
     }
 }

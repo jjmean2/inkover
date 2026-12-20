@@ -71,25 +71,35 @@ final class MoveGesture: Gesture {
 final class HandleGesture: Gesture {
     private let model: EditorModel
     private let old: EditState
-    private let id: Annotation.ID
+    private let original: Annotation
     private let handle: Annotation.Handle
+    /// 누른 곳과 실제로 움직일 점의 차이. 손잡이를 조금 빗나가 잡아도 튀지 않게 한다.
+    private let offset: CGPoint
+    private let ratio: CGFloat
 
-    init(_ model: EditorModel, _ a: Annotation, _ handle: Annotation.Handle) {
+    init(_ model: EditorModel, _ a: Annotation, _ visible: Annotation.Handle, from p: CGPoint) {
         self.model = model
         old = model.state
-        id = a.id
-        self.handle = handle
+        original = a
+        handle = a.handles(scale: model.scale).first { $0.role == visible.role } ?? visible
+        offset = CGPoint(x: handle.position.x - p.x, y: handle.position.y - p.y)
+        let r = a.bounds(scale: model.scale)
+        ratio = a.kind == .freehand && r.height > 0 ? r.width / r.height : 1
     }
 
     func drag(to p: Pointer) {
-        model.update(id) { a in
-            var q = p.point
-            if p.shift, let anchor = handle.anchor { q = constrain(q, from: anchor, kind: a.kind) }
-            a.moveHandle(handle.role, to: q)
-        }
+        var q = CGPoint(x: p.point.x + offset.x, y: p.point.y + offset.y)
+        if p.shift, let anchor = handle.anchor { q = constrain(q, from: anchor, kind: original.kind, ratio: ratio) }
+        var a = original
+        a.moveHandle(handle.role, to: q, scale: model.scale)
+        model.update(original.id) { $0 = a }
     }
 
-    func end() { model.record(since: old) }
+    func end() {
+        // 글자 크기를 바꿨으면 다음에 쓸 글자도 그 크기로 시작한다.
+        if let a = model.selected { model.select(a) }
+        model.record(since: old)
+    }
 }
 
 /// 상자에 닿는 주석을 더 고르기
@@ -133,14 +143,14 @@ final class RegionGesture: Gesture {
     }
 }
 
-/// ⇧: 선은 45° 단위, 도형은 정사각형으로 맞춘다.
-func constrain(_ p: CGPoint, from o: CGPoint, kind: Annotation.Kind) -> CGPoint {
+/// ⇧: 선은 45° 단위, 도형은 `ratio`(가로/세로) 비율로 맞춘다. 기본은 정사각형이다.
+func constrain(_ p: CGPoint, from o: CGPoint, kind: Annotation.Kind, ratio: CGFloat = 1) -> CGPoint {
     let dx = p.x - o.x, dy = p.y - o.y
     if kind.isLine {
         let angle = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
         let length = hypot(dx, dy)
         return CGPoint(x: o.x + cos(angle) * length, y: o.y + sin(angle) * length)
     }
-    let side = max(abs(dx), abs(dy))
-    return CGPoint(x: o.x + (dx < 0 ? -side : side), y: o.y + (dy < 0 ? -side : side))
+    let height = max(abs(dx) / ratio, abs(dy)), width = height * ratio
+    return CGPoint(x: o.x + (dx < 0 ? -width : width), y: o.y + (dy < 0 ? -height : height))
 }

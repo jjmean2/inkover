@@ -211,6 +211,12 @@ final class EditorModel: ObservableObject {
     /// 마지막 번호의 다음 값
     var nextNumber: Int { (state.annotations.last { $0.number != nil }?.number ?? 0) + 1 }
 
+    /// 새 번호의 삐침은 마지막 번호를 따른다.
+    var nextTail: CGPoint? {
+        guard let last = state.annotations.last(where: { $0.number != nil }) else { return Annotation.Content.defaultTail }
+        return last.tail
+    }
+
     // MARK: 영역 명령
 
     func cropToRegion() {

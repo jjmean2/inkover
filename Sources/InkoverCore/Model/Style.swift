@@ -21,7 +21,18 @@ public struct Style: Equatable {
     }
 
     public func lineWidth(scale: CGFloat) -> CGFloat { pick([2, 3, 4, 7, 11], scale) }
-    public func fontSize(scale: CGFloat) -> CGFloat { pick([13, 17, 22, 32, 48], scale) }
+    public func fontSize(scale: CGFloat) -> CGFloat { pick(Self.fontSizes, scale) }
+    private static let fontSizes: [CGFloat] = [13, 17, 22, 32, 48]
+
+    /// `fontSize(scale: 1)` 이 `points` 가 되는 크기. 범위를 벗어나면 양 끝으로 맞춘다.
+    static func size(forFontSize points: CGFloat) -> CGFloat {
+        guard points > fontSizes[0] else { return sizes.lowerBound }
+        for i in 1..<fontSizes.count where points <= fontSizes[i] {
+            return CGFloat(i - 1) + (points - fontSizes[i - 1]) / (fontSizes[i] - fontSizes[i - 1])
+        }
+        return sizes.upperBound
+    }
+
     public func badgeRadius(scale: CGFloat) -> CGFloat { pick([9, 11, 14, 19, 27], scale) }
     public func effectSize(scale: CGFloat) -> CGFloat { pick([5, 7, 10, 14, 20], scale) }
 
