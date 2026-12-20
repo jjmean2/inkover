@@ -188,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("확대", #selector(CanvasView.zoomIn(_:)), "="),
             item("축소", #selector(CanvasView.zoomOut(_:)), "-"),
             item("실제 크기", #selector(CanvasView.actualSize(_:)), "0"),
+            item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
         ])
         return main
     }

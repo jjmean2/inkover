@@ -3,7 +3,7 @@ import InkoverCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 이미지가 창보다 작으면 가운데에 둔다.
+/// 많이 축소해 캔버스가 창보다 작아지면 가운데에 둔다.
 /// 캔버스 크기를 정수로 내려서 생기는 1pt 미만의 틈은 무시해야 화면이 미세하게 움직이지 않는다.
 private final class CenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
@@ -62,6 +62,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
+        // 이미지를 옮길 여백 때문에 스크롤 막대가 늘 자리를 차지하지 않게 한다.
+        scroll.scrollerStyle = .overlay
+        scroll.usesPredominantAxisScrolling = false
         scroll.allowsMagnification = true
         scroll.minMagnification = 0.1
         scroll.maxMagnification = 8
@@ -70,10 +73,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         content.addSubview(toolbar)
         window.contentView = content
 
-        let fit = min(scroll.frame.width / (image.width + margin), scroll.frame.height / (image.height + margin))
-        if fit < 1 { scroll.magnification = fit }
         canvas.observe(scroll)
-        canvas.layoutCanvas()
+        canvas.fitToWindow(nil)
         window.center()
         window.makeFirstResponder(canvas)
     }

@@ -338,6 +338,41 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.annotations[1].span!.start, origin)
     }
 
+    /// 이미지 가운데가 화면 가운데에서 떨어진 거리(포인트)
+    private func offsetFromCenter(_ e: EditorWindowController) -> CGPoint {
+        let clip = e.canvas.enclosingScrollView!.contentView, r = e.model.visibleRect, o = e.canvas.contentOrigin
+        return CGPoint(x: o.x + r.width / e.model.scale / 2 - clip.bounds.midX, y: o.y + r.height / e.model.scale / 2 - clip.bounds.midY)
+    }
+
+    func testFittingImageCanBePannedAndStaysPut() {
+        let e = editor()
+        let scroll = e.canvas.enclosingScrollView!, clip = scroll.contentView
+        XCTAssertFalse(scroll.usesPredominantAxisScrolling)
+        XCTAssertEqual(scroll.magnification, 1)
+        XCTAssertEqual(offsetFromCenter(e).x, 0, accuracy: 1)
+        XCTAssertEqual(offsetFromCenter(e).y, 0, accuracy: 1)
+
+        clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 120, dy: -70)).origin)
+        XCTAssertEqual(offsetFromCenter(e).x, -120, accuracy: 1)
+        XCTAssertEqual(offsetFromCenter(e).y, 70, accuracy: 1)
+        // 그려서 작업 영역이 넓어져도 이미지는 화면의 그 자리에 있어야 한다.
+        let before = e.canvas.convert(e.canvas.contentOrigin, to: nil)
+        drag(e, 50, 50, -30, 60)
+        settle()
+        XCTAssertLessThan(e.model.visibleRect.minX, 0)
+        let grown = -e.model.visibleRect.minX / e.model.scale
+        let after = e.canvas.convert(CGPoint(x: e.canvas.contentOrigin.x + grown, y: e.canvas.contentOrigin.y), to: nil)
+        XCTAssertEqual(after.x, before.x, accuracy: 1)
+        XCTAssertEqual(after.y, before.y, accuracy: 1)
+
+        // 끝까지 밀어도 이미지가 조금은 남는다.
+        clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 9999, dy: 9999)).origin)
+        let image = CGRect(origin: e.canvas.contentOrigin, size: CGSize(width: e.model.visibleRect.width / 2, height: e.model.visibleRect.height / 2))
+        XCTAssertGreaterThan(image.intersection(clip.bounds).width, 20)
+        e.canvas.fitToWindow(nil)
+        XCTAssertEqual(offsetFromCenter(e).x, 0, accuracy: 1)
+    }
+
     /// 큰 스크린샷은 축소된 채로 열린다.
     func testPointerMappingWhenZoomedOut() {
         let e = editor(sample(width: 6000, height: 4000))

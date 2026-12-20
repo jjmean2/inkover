@@ -14,7 +14,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private var layoutRect = CGRect.zero
     /// 작업 영역의 왼쪽 위가 놓인 뷰 좌표
     private(set) var contentOrigin = CGPoint.zero
-    /// 이미지 바깥에도 그릴 수 있게 두는 최소 여백
+    /// 처음 열 때 이미지 둘레에 보이는 여백
     static let gutter: CGFloat = 32
     private var textEditor: InlineTextView?
     private var editingID: Annotation.ID?
@@ -45,17 +45,17 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         needsDisplay = true
     }
 
-    /// 뷰는 이미지와 여백을 담고, 창이 더 크면 창을 채운다.
+    /// 이미지가 창보다 작아도 옮길 수 있도록, 끝까지 밀었을 때 이미지가 조금 남을 만큼 둘레에 여백을 둔다.
     @objc func layoutCanvas() {
         guard gesture == nil, editingID == nil else { return }
         let r = model.visibleRect
         let size = CGSize(width: r.width / model.scale, height: r.height / model.scale)
         let clip = superview as? NSClipView
         let viewport = clip?.bounds.size ?? .zero
-        let newSize = NSSize(width: max(size.width + Self.gutter * 2, viewport.width.rounded(.down)),
-                             height: max(size.height + Self.gutter * 2, viewport.height.rounded(.down)))
-        let origin = CGPoint(x: ((newSize.width - size.width) / 2).rounded(.down),
-                             y: ((newSize.height - size.height) / 2).rounded(.down))
+        let kept = 48 / (enclosingScrollView?.magnification ?? 1)
+        let origin = CGPoint(x: max(Self.gutter, viewport.width - kept).rounded(.down),
+                             y: max(Self.gutter, viewport.height - kept).rounded(.down))
+        let newSize = NSSize(width: size.width + origin.x * 2, height: size.height + origin.y * 2)
         guard newSize != frame.size || origin != contentOrigin || r != layoutRect else { return }
 
         // 화면 가운데에 보이던 곳이 그대로 가운데에 남게 한다.
@@ -64,13 +64,30 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         setFrameSize(newSize)
         contentOrigin = origin
         layoutRect = r
-        if let clip {
-            let p = viewPoint(anchor)
-            let target = NSRect(x: p.x - viewport.width / 2, y: p.y - viewport.height / 2,
-                                width: viewport.width, height: viewport.height)
-            clip.scroll(to: clip.constrainBoundsRect(target).origin)
-            enclosingScrollView?.reflectScrolledClipView(clip)
-        }
+        center(on: anchor)
+        needsDisplay = true
+    }
+
+    /// 이미지의 `p` 가 화면 가운데에 오게 스크롤한다.
+    private func center(on p: CGPoint) {
+        guard let clip = superview as? NSClipView else { return }
+        let middle = viewPoint(p), viewport = clip.bounds.size
+        let target = NSRect(x: middle.x - viewport.width / 2, y: middle.y - viewport.height / 2,
+                            width: viewport.width, height: viewport.height)
+        // 화면 픽셀에 맞추지 않으면 AppKit 이 나중에 맞추면서 마우스 위치와 그림이 어긋난다.
+        let aligned = clip.backingAlignedRect(clip.constrainBoundsRect(target), options: .alignAllEdgesNearest)
+        clip.scroll(to: aligned.origin)
+        enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    /// 이미지 전체가 보이게 하고 가운데에 둔다. 작은 이미지는 키우지 않는다.
+    @objc func fitToWindow(_ sender: Any?) {
+        guard let scroll = enclosingScrollView else { return }
+        let r = model.visibleRect, margin = Self.gutter * 2
+        scroll.magnification = min(scroll.frame.width / (r.width / model.scale + margin),
+                                   scroll.frame.height / (r.height / model.scale + margin), 1)
+        layoutCanvas()
+        center(on: CGPoint(x: r.midX, y: r.midY))
         needsDisplay = true
     }
 
