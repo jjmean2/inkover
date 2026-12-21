@@ -23,7 +23,9 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
         return RulerGesture(model, from: p.point)
     case .freehand:
         return FreehandGesture(model, from: p.point)
-    case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .redact, .erase, .pixelate, .blur:
+    case .image:
+        return nil // 붙여넣어 만든다.
+    case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .magnifier, .redact, .erase, .pixelate, .blur:
         return CreateGesture(model, kind, from: p.point)
     }
 }
@@ -34,11 +36,15 @@ final class CreateGesture: Gesture {
     private let old: EditState
     private let id: Annotation.ID
     private let from: CGPoint
+    private let kind: Annotation.Kind
+    private var span: Span
 
     init(_ model: EditorModel, _ kind: Annotation.Kind, from p: CGPoint) {
         self.model = model
         old = model.state
         from = p
+        self.kind = kind
+        span = Span(p, p)
         let a = Annotation(kind, Span(p, p), style: model.style)
         id = a.id
         model.selection = []
@@ -46,13 +52,14 @@ final class CreateGesture: Gesture {
     }
 
     func drag(to p: Pointer) {
-        model.update(id) { $0.span = Span(from, p.shift ? constrain(p.point, from: from, kind: $0.kind) : p.point) }
+        let to = p.shift ? constrain(p.point, from: from, kind: kind) : p.point
+        span = Span(from, to)
+        model.update(id) { $0.content = Annotation.Content(kind, Span(from, to)) }
     }
 
     func end() {
-        guard let a = model.state[id], let span = a.span else { return }
-        // 실수로 누른 정도의 크기는 버린다.
-        let size = a.kind.isLine ? span.length : min(span.rect.width, span.rect.height)
+        // 실수로 누른 정도의 크기는 버린다. 돋보기는 반지름을 끈다.
+        let size = kind.isLine || kind == .magnifier ? span.length : min(span.rect.width, span.rect.height)
         if size < 3 * model.scale {
             model.updateLive { $0 = old }
         } else {

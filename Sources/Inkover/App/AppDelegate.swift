@@ -188,10 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("오려두기", #selector(NSText.cut(_:)), "x"),
             item("복사", #selector(NSText.copy(_:)), "c"),
             item("붙여넣기", #selector(NSText.paste(_:)), "v"),
+            item("옆에 붙이기", #selector(CanvasView.pasteBeside(_:)), "v", [.command, .option]),
             item("전체 선택", #selector(NSText.selectAll(_:)), "a"),
             item("복제", #selector(CanvasView.duplicate(_:)), "d"),
             .separator(),
             item("자르기 되돌리기", #selector(CanvasView.resetCrop(_:)), ""),
+            item("병합", #selector(CanvasView.rasterize(_:)), "r", [.command, .shift]),
         ])
         submenu("보기", [
             item("확대", #selector(CanvasView.zoomIn(_:)), "="),

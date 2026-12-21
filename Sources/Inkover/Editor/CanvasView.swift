@@ -368,6 +368,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         case .color(let color): model.setColor(color)
         case .number(let digit): model.typeNumber(digit)
         case .dim(let dim): model.setSpotlightDim(dim)
+        case .toggleOpacity: model.toggleOpacity()
         case .moveRegion(let dx, let dy): if let r = model.region { model.moveRegion(r, dx: dx, dy: dy) }
         case .resizeRegion(let dx, let dy):
             if let r = model.region { model.setRegion(CGRect(x: r.minX, y: r.minY, width: max(r.width + dx, 4), height: max(r.height + dy, 4))) }
@@ -526,10 +527,31 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         commitText()
         guard let image = model.exportImage(), image.write(to: pasteboard) else { return NSSound.beep() }
         model.markExported()
+        copiedChangeCount = pasteboard.changeCount
         onCopy?()
     }
 
-    @objc func paste(_ sender: Any?) { onOpenPasteboard?(pasteboard) }
+    /// 이 창에서 마지막으로 복사한 클립보드. 자기 결과를 다시 얹지 않게 한다.
+    private var copiedChangeCount: Int?
+
+    /// 클립보드 이미지를 화면 가운데에 얹는다. 새 창으로 열려면 메뉴 막대의 "클립보드 이미지 열기"를 쓴다.
+    @objc func paste(_ sender: Any?) { pasteImage(beside: false) }
+
+    /// 클립보드 이미지를 작업 영역 오른쪽에 붙인다.
+    @objc func pasteBeside(_ sender: Any?) { pasteImage(beside: true) }
+
+    private func pasteImage(beside: Bool) {
+        commitText()
+        if pasteboard.changeCount == copiedChangeCount { return model.show("이 창에서 복사한 이미지라 붙이지 않았습니다") }
+        guard let image = LoadedImage(pasteboard: pasteboard) else { return model.show("클립보드에 이미지가 없습니다") }
+        let clip = enclosingScrollView?.contentView.bounds ?? bounds
+        model.addImage(image, center: imagePoint(inView: CGPoint(x: clip.midX, y: clip.midY)), beside: beside)
+    }
+
+    @objc func rasterize(_ sender: Any?) {
+        commitText()
+        model.rasterize()
+    }
 
     @objc func undo(_ sender: Any?) {
         if let tv = textEditor { tv.undoManager?.undo() } else if gesture == nil { model.undo() }

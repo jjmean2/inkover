@@ -847,6 +847,111 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(color.blue, 0.4, accuracy: 0.01)
     }
 
+    // MARK: 이미지, 돋보기, 병합
+
+    /// 빨간 100×60 이미지를 클립보드에 넣는다.
+    private func putRedImage(_ e: EditorWindowController, scale: CGFloat = 1) {
+        let ctx = CGContext(data: nil, width: 100, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 60))
+        LoadedImage(image: ctx.makeImage()!, scale: scale).write(to: e.canvas.pasteboard)
+    }
+
+    func testPastedImageSitsUnderShapes() throws {
+        let e = editor(framed(scale: 2))
+        drag(e, 140, 150, 160, 150) // 가운데를 지나는 화살표
+        putRedImage(e)
+        e.canvas.paste(nil)
+        let image = try XCTUnwrap(e.model.selected)
+        XCTAssertEqual(image.bounds(scale: 2), CGRect(x: 200, y: 240, width: 200, height: 120), "1배율 이미지는 두 배로 놓인다")
+        let out = try XCTUnwrap(e.model.exportImage()).image
+        XCTAssertEqual(pixel(out, 220, 260), NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        XCTAssertGreaterThan(pixel(out, 300, 300).redComponent, 0.9)
+        XCTAssertLessThan(pixel(out, 300, 300).greenComponent, 0.4, "화살표가 이미지 위에 있다")
+        key(e, 23)
+        XCTAssertEqual(pixel(try XCTUnwrap(e.model.exportImage()).image, 220, 260).greenComponent, 0.5, accuracy: 0.02, "5 는 반투명")
+        // 모서리는 비율을 지킨다.
+        drag(e, 200, 180, 250, 180)
+        XCTAssertEqual(e.model.selected!.bounds(scale: 2), CGRect(x: 200, y: 240, width: 300, height: 180))
+        // 옆에 붙이면 작업 영역이 넓어진다.
+        e.canvas.pasteBeside(nil)
+        XCTAssertEqual(e.model.selected!.bounds(scale: 2).origin, CGPoint(x: 600, y: 0))
+        XCTAssertEqual(e.model.visibleRect.maxX, 600 + 200 + 16)
+        XCTAssertFalse(Tool.allCases.contains(.draw(.image)))
+        // 이 창에서 복사한 결과는 다시 얹지 않는다.
+        e.canvas.copy(nil)
+        let count = e.model.state.annotations.count
+        e.canvas.paste(nil)
+        XCTAssertEqual(e.model.state.annotations.count, count)
+    }
+
+    /// 돋보기는 자르고 가린 결과를 확대한다.
+    func testMagnifierNeverRevealsHiddenContent() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        /// 확대한 원 가운데를 내보낸 그림의 좌표로
+        func lensCenter(_ lens: Lens, _ state: EditState) -> CGRect {
+            let o = renderer.canvasRect(for: state).origin
+            return CGRect(x: lens.target.x - o.x - 50, y: lens.target.y - o.y - 20, width: 100, height: 40)
+        }
+        // 셋째 줄의 글자를 가리고 그 위를 확대한다.
+        let lens = Lens(source: CGPoint(x: 250, y: 290), radius: 40)
+        for cover in [Annotation.Kind.redact, .erase, .blur] {
+            var state = EditState()
+            state.annotations = [Annotation(cover, Span(CGRect(x: 100, y: 240, width: 400, height: 100)), style: Style(color: .white)),
+                                 Annotation(.magnifier(lens))]
+            let out = try XCTUnwrap(renderer.export(state))
+            XCTAssertLessThan(maxDeviation(out, lensCenter(lens, state)), cover == .blur ? 0.35 : 0.02, "\(cover)")
+            state.annotations.removeFirst()
+            XCTAssertGreaterThan(maxDeviation(try XCTUnwrap(renderer.export(state)), lensCenter(lens, state)), 0.8, "가리지 않으면 글자가 보인다")
+        }
+        // 잘라낸 곳을 확대하면 비어 있다.
+        var state = EditState()
+        let cropped = Lens(source: CGPoint(x: 150, y: 450), radius: 40)
+        state.crop = CGRect(x: 300, y: 0, width: 900, height: 800)
+        state.annotations = [Annotation(.magnifier(cropped))]
+        XCTAssertLessThan(maxDeviation(try XCTUnwrap(renderer.export(state)), lensCenter(cropped, state)), 0.02)
+    }
+
+    func testMagnifierHandles() {
+        let e = editor()
+        key(e, 46)
+        drag(e, 100, 200, 120, 200)
+        guard case .magnifier(let lens) = e.model.selected?.content else { return XCTFail() }
+        XCTAssertEqual(lens.radius, 40)
+        XCTAssertEqual(lens.zoom, 2)
+        let zoomHandle = lens.target + CGPoint(x: lens.targetRadius, y: 0)
+        drag(e, zoomHandle.x / 2, zoomHandle.y / 2, zoomHandle.x / 2 + 20, zoomHandle.y / 2)
+        guard case .magnifier(let wider) = e.model.selected?.content else { return XCTFail() }
+        XCTAssertEqual(wider.zoom, 3)
+        drag(e, wider.target.x / 2, wider.target.y / 2, wider.target.x / 2 - 30, wider.target.y / 2)
+        guard case .magnifier(let moved) = e.model.selected?.content else { return XCTFail() }
+        XCTAssertEqual(moved.target.x, wider.target.x - 60)
+        XCTAssertEqual(moved.source, wider.source)
+    }
+
+    func testRasterizeAndUndo() throws {
+        let e = editor()
+        key(e, 11); drag(e, 20, 20, 200, 60)
+        key(e, 0); drag(e, 100, 100, 700, 300)
+        let before = try XCTUnwrap(e.model.exportImage()).image
+        e.canvas.rasterize(nil)
+        XCTAssertTrue(e.model.state.annotations.isEmpty)
+        let merged = try XCTUnwrap(e.model.exportImage()).image
+        XCTAssertEqual([merged.width, merged.height], [before.width, before.height])
+        XCTAssertEqual(maxDeviation(merged, CGRect(x: 0, y: 0, width: 1, height: 1), from: pixel(before, 0, 0).redComponent), 0)
+        for (x, y) in [(100, 100), (1190, 590), (60, 70)] { XCTAssertEqual(pixel(merged, x, y), pixel(before, x, y)) }
+        // 병합한 뒤의 블러는 화살표까지 흐린다.
+        key(e, 9); drag(e, 300, 150, 400, 250); key(e, 11)
+        // 화살표는 (200,200)에서 (1400,600)으로 가므로 x 700 에서 y 367 쯤을 지난다.
+        XCTAssertNotEqual(pixel(try XCTUnwrap(e.model.exportImage()).image, 700, 367), pixel(before, 700, 367))
+        e.canvas.undo(nil)
+        e.canvas.undo(nil)
+        let restored = try XCTUnwrap(e.model.exportImage()).image
+        for (x, y) in [(100, 100), (1190, 590), (60, 70), (700, 367)] { XCTAssertEqual(pixel(restored, x, y), pixel(before, x, y)) }
+        XCTAssertEqual(e.model.state.annotations.count, 2)
+    }
+
     // MARK: 모양과 합성 순서
 
     func testSizeIsContinuous() {
@@ -1098,6 +1203,13 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(RulerShape(s, style: style, scale: 2).text.string, "120px")
     }
 
+    func testRulerLabelIsNotCutOff() {
+        let renderer = Renderer(base: framed().image, scale: 2)
+        var state = EditState()
+        state.annotations = [Annotation(.ruler, Span(CGPoint(x: 20, y: 598), CGPoint(x: 60, y: 598)))]
+        XCTAssertGreaterThan(renderer.canvasRect(for: state).maxY, 600)
+    }
+
     func testCursorFollowsWhatAPressWouldDo() {
         let e = threeBoxes()
         func shape(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> CursorShape {
@@ -1314,6 +1426,9 @@ final class InkoverTests: XCTestCase {
         try snap(m, "measure.png")
         key(m, 9); drag(m, 10, 165, 300, 200)
         try snap(m, "region.png")
+        key(m, 53); key(m, 46); drag(m, 120, 60, 140, 60)
+        putRedImage(m); m.canvas.paste(nil); key(m, 23)
+        try snap(m, "lens.png")
     }
 
     // MARK: 내용에 맞춤

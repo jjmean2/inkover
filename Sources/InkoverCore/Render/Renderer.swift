@@ -81,7 +81,7 @@ public final class Renderer {
         var left = area.minX, top = area.minY, right = area.maxX, bottom = area.maxY
         let margin = Self.expansionMargin * scale
         // 원본에 작용하는 종류는 영역을 넓히지 않는다.
-        for a in state.annotations where a.kind.layer == .shapes && !a.isClipped {
+        for a in state.annotations where a.kind.canExpand && !a.isClipped {
             // 선 굵기만 살짝 걸친 쪽은 넘친 것으로 보지 않는다.
             let b = a.bounds(scale: scale), paint = a.paintBounds(scale: scale)
             if b.minX < area.minX - 0.5 { left = min(left, paint.minX - margin) }
@@ -185,7 +185,9 @@ public final class Renderer {
         fillExpandedArea(canvas, around: source, of: self.source(for: state), ctx)
         drawSource(state, source, ctx)
         dimAroundSpotlights(state, canvas, ctx)
-        for a in state.annotations where a.kind.layer == .shapes && a.id != hidden {
+        // 다른 주석은 늘 얹은 이미지 위에 놓인다.
+        for a in state.annotations.filter({ $0.kind.layer == .overlay }) + state.annotations.filter({ $0.kind.layer == .shapes })
+        where a.id != hidden {
             ctx.saveGState()
             drawShape(a, state, ctx)
             ctx.restoreGState()

@@ -20,7 +20,7 @@ enum CursorShape: Equatable {
                 guard let c = center(id) else { self = .crosshair; return }
                 func side(_ v: CGFloat, _ c: CGFloat) -> Int { abs(v - c) < 0.5 ? 0 : v < c ? -1 : 1 }
                 self = .resize(x: side(handle.position.x, c.x), y: side(handle.position.y, c.y))
-            case .start, .end, .bend, .tail:
+            case .start, .end, .bend, .tail, .lens:
                 self = .crosshair
             }
         case .region(.inside), .move:

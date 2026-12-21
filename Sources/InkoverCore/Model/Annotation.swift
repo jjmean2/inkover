@@ -15,6 +15,9 @@ public struct Annotation: Identifiable, Equatable {
         case text(String, at: CGPoint)
         /// 가리키는 삐침이나 지시선이 달릴 수 있는 번호
         case number(Int, at: CGPoint, tail: Tail?)
+        /// 원본 위에 얹은 다른 이미지. `turns` 는 시계 방향 90° 회전 횟수다.
+        case image(UUID, frame: CGRect, opacity: CGFloat, turns: Int)
+        case magnifier(Lens)
 
         /// 새 번호는 아래를 가리킨다.
         public static let defaultTail = Tail(tip: CGPoint(x: 0, y: Tail.pinLength))
@@ -36,21 +39,24 @@ public struct Annotation: Identifiable, Equatable {
             case .freehand: self = .freehand([span.start])
             case .text: self = .text("", at: span.start)
             case .number: self = .number(1, at: span.start, tail: Content.defaultTail)
+            case .image: self = .image(UUID(), frame: span.rect, opacity: 1, turns: 0)
+            case .magnifier: self = .magnifier(Lens(source: span.start, radius: span.length))
             }
         }
     }
 
     /// 내용 없이 종류만 가리킬 때 쓴다.
     public enum Kind: CaseIterable {
-        case arrow, line, rectangle, ellipse, freehand, text, number, highlight, spotlight, ruler, blur, pixelate, erase, redact
+        case arrow, line, rectangle, ellipse, freehand, text, number, highlight, spotlight, magnifier, ruler, blur, pixelate, erase, redact, image
 
         /// 아래에서 위로 그리는 순서. 픽셀 효과와 스포트라이트는 원본에 작용하므로 다른 주석보다 아래에 놓인다.
-        public enum Layer: CaseIterable { case pixels, spotlight, shapes }
+        public enum Layer: CaseIterable { case pixels, spotlight, overlay, shapes }
 
         public var layer: Layer {
             switch self {
             case .blur, .pixelate, .erase: return .pixels
             case .spotlight: return .spotlight
+            case .image: return .overlay
             default: return .shapes
             }
         }
@@ -63,7 +69,11 @@ public struct Annotation: Identifiable, Equatable {
         public var canFill: Bool { self == .rectangle || self == .ellipse }
         public var canDash: Bool { isLine || canFill }
         public var usesColor: Bool { layer == .shapes }
-        public var usesSize: Bool { self != .highlight && self != .spotlight && self != .redact && self != .erase }
+        /// 도구 막대에 놓이는 종류. 이미지는 붙여넣어 만든다.
+        public var isTool: Bool { self != .image }
+        /// 작업 영역을 넓힐 수 있는 종류. 원본에 작용하는 것은 원본 밖으로 나가지 않는다.
+        public var canExpand: Bool { layer == .shapes || layer == .overlay }
+        public var usesSize: Bool { self != .image && self != .highlight && self != .spotlight && self != .redact && self != .erase }
     }
 
     public private(set) var id = UUID()
@@ -103,6 +113,8 @@ public struct Annotation: Identifiable, Equatable {
         case .freehand: return .freehand
         case .text: return .text
         case .number: return .number
+        case .image: return .image
+        case .magnifier: return .magnifier
         }
     }
 
@@ -114,12 +126,17 @@ public struct Annotation: Identifiable, Equatable {
             switch content {
             case .arrow(let s, _), .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s),
                  .spotlight(let s), .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s): return s
-            case .freehand, .text, .number: return nil
+            case .image(_, let frame, _, _): return Span(frame)
+            case .freehand, .text, .number, .magnifier: return nil
             }
         }
         set {
             guard span != nil, let s = newValue else { return }
-            if case .arrow(_, let bend) = content { content = .arrow(s, bend: bend) } else { content = Content(kind, s) }
+            switch content {
+            case .arrow(_, let bend): content = .arrow(s, bend: bend)
+            case .image(let id, _, let opacity, let turns): content = .image(id, frame: s.rect, opacity: opacity, turns: turns)
+            default: content = Content(kind, s)
+            }
         }
     }
 
@@ -206,9 +223,16 @@ public struct Annotation: Identifiable, Equatable {
             return shape.target.map { shape.circle.union(CGRect(origin: $0, size: .zero)) } ?? shape.circle
         case .arrow, .line, .freehand:
             return polyline?.bounds ?? .null
+        case .image(_, let frame, _, _):
+            return frame
+        case .magnifier(let lens):
+            return lens.sourceCircle.union(lens.targetCircle)
         case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
-             .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s):
+             .pixelate(let s), .blur(let s), .erase(let s), .redact(let s):
             return s.rect
+        case .ruler(let s):
+            // 이름표도 내용이므로 잘리지 않게 작업 영역을 넓힌다.
+            return RulerShape(s, style: style, scale: scale).bounds
         }
     }
 
@@ -228,10 +252,12 @@ public struct Annotation: Identifiable, Equatable {
             // 둥글린 끝과 지시선 끝의 점
             let pad = (tail?.hasLeader == true ? BadgeShape.dotRadius : BadgeShape.tipRounding) * style.badgeRadius(scale: scale)
             return tail == nil ? r : r.insetBy(dx: -pad, dy: -pad)
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
+        case .magnifier:
+            // 확대한 원의 그림자
+            let pad = style.lineWidth(scale: scale) / 2 + Lens.shadowRadius * scale
+            return r.insetBy(dx: -pad, dy: -pad)
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text, .image, .ruler:
             return r
-        case .ruler(let s):
-            return RulerShape(s, style: style, scale: scale).bounds
         }
     }
 
@@ -247,7 +273,9 @@ public struct Annotation: Identifiable, Equatable {
         case .number(_, let center, let tail):
             let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
             return shape.circle.intersects(box) || shape.target.map { Polyline(points: [center, $0]).intersects(box) } ?? false
-        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
+        case .magnifier(let lens):
+            return lens.targetCircle.intersects(box) || lens.sourceCircle.intersects(box)
+        case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text, .image:
             return bounds(scale: scale).intersects(box)
         case .ruler(let s):
             return Polyline(points: [s.start, s.end]).intersects(box) || RulerShape(s, style: style, scale: scale).label.intersects(box)
@@ -277,6 +305,13 @@ public struct Annotation: Identifiable, Equatable {
             let shape = BadgeShape(center: center, radius: style.badgeRadius(scale: scale), tail: tail)
             return p.distance(to: center) <= shape.radius + 3 * scale
                 || shape.target.map { Polyline(points: [center, $0]).distance(from: p) <= 4 * scale } ?? false
+        case .magnifier(let lens):
+            let near = style.lineWidth(scale: scale) / 2 + 5 * scale
+            return p.distance(to: lens.target) <= lens.targetRadius
+                || abs(p.distance(to: lens.source) - lens.radius) <= near
+                || lens.connector.map { Polyline(points: [$0.0, $0.1]).distance(from: p) <= near } ?? false
+        case .image(_, let frame, _, _):
+            return frame.contains(p)
         case .highlight, .spotlight, .redact, .pixelate, .blur, .erase, .text:
             return bounds(scale: scale).insetBy(dx: -3 * scale, dy: -3 * scale).contains(p)
         }
@@ -288,6 +323,7 @@ public struct Annotation: Identifiable, Equatable {
         public enum Edge { case start, end }
         public enum Role: Equatable {
             case start, end, bend, tail
+            case lens(Lens.Part)
             /// 상자에서 움직일 변. 변 가운데 손잡이는 한쪽이 nil 이다.
             case box(x: Edge?, y: Edge?)
         }
@@ -312,6 +348,12 @@ public struct Annotation: Identifiable, Equatable {
         case .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
              .pixelate(let s), .blur(let s), .erase(let s), .redact(let s):
             return box(s, x: true, y: true, edges: true)
+        case .image(_, let frame, _, _):
+            return box(Span(frame), x: true, y: true, edges: true)
+        case .magnifier(let lens):
+            return [Handle(role: .lens(.radius), position: lens.source + CGPoint(x: lens.radius, y: 0), sideLength: nil, anchor: nil),
+                    Handle(role: .lens(.target), position: lens.target, sideLength: nil, anchor: nil),
+                    Handle(role: .lens(.zoom), position: lens.target + CGPoint(x: lens.targetRadius, y: 0), sideLength: nil, anchor: nil)]
         case .freehand:
             // 가로나 세로로 폭이 없으면 그 방향으로는 늘릴 수 없다.
             let r = bounds(scale: scale)
@@ -390,7 +432,10 @@ public struct Annotation: Identifiable, Equatable {
             })
         case (.box(let x, let y), _):
             span = span.map { Self.moving(x, y, of: $0, to: p) }
-        case (.bend, _), (.tail, _):
+        case (.lens(let part), .magnifier(var lens)):
+            lens.move(part, to: p)
+            content = .magnifier(lens)
+        case (.bend, _), (.tail, _), (.lens, _):
             break
         }
     }
@@ -424,6 +469,11 @@ public struct Annotation: Identifiable, Equatable {
         case .text(let text, let p): content = .text(text, at: p + d)
         case .number(let number, let p, let tail): content = .number(number, at: p + d, tail: tail)
         case .freehand(let points): content = .freehand(points.map { $0 + d })
+        case .image(let id, let frame, let opacity, let turns): content = .image(id, frame: frame.offsetBy(dx: dx, dy: dy), opacity: opacity, turns: turns)
+        case .magnifier(var lens):
+            lens.source = lens.source + d
+            lens.target = lens.target + d
+            content = .magnifier(lens)
         case .arrow(let s, _), .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s),
              .spotlight(let s), .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s):
             span = Span(s.start + d, s.end + d)
@@ -457,6 +507,50 @@ struct ArrowShape {
         let reach = max(neck.distance(to: s.end), .ulpOfOne)
         let half = CGPoint(x: (s.end.x - neck.x) / reach * size * 0.5, y: (s.end.y - neck.y) / reach * size * 0.5)
         head = [s.end, CGPoint(x: neck.x - half.y, y: neck.y + half.x), CGPoint(x: neck.x + half.y, y: neck.y - half.x)]
+    }
+}
+
+/// 돋보기. `source` 둘레 `radius` 안을 `zoom` 배로 키워 `target` 에 보여 준다.
+public struct Lens: Equatable {
+    public var source: CGPoint
+    public var radius: CGFloat
+    public var target: CGPoint
+    public var zoom: CGFloat
+
+    public enum Part: Equatable { case radius, target, zoom }
+
+    static let shadowRadius: CGFloat = 10
+
+    /// 확대한 원을 오른쪽 위에 둔다.
+    public init(source: CGPoint, radius: CGFloat, zoom: CGFloat = 2) {
+        self.source = source
+        self.radius = max(radius, 1)
+        self.zoom = zoom
+        let reach = self.radius * (1 + zoom) * 1.15
+        target = source + CGPoint(x: reach * 0.8, y: -reach * 0.6)
+    }
+
+    public var targetRadius: CGFloat { radius * zoom }
+    var sourceCircle: CGRect { CGRect(x: source.x - radius, y: source.y - radius, width: radius * 2, height: radius * 2) }
+    var targetCircle: CGRect {
+        CGRect(x: target.x - targetRadius, y: target.y - targetRadius, width: targetRadius * 2, height: targetRadius * 2)
+    }
+
+    /// 두 원의 가장자리를 잇는 선. 겹치면 없다.
+    var connector: (CGPoint, CGPoint)? {
+        let d = target - source, length = hypot(d.x, d.y)
+        guard length > radius + targetRadius else { return nil }
+        let u = d * (1 / length)
+        return (source + u * radius, target - u * targetRadius)
+    }
+
+    mutating func move(_ part: Part, to p: CGPoint) {
+        switch part {
+        case .radius: radius = max(p.distance(to: source), 2)
+        case .target: target = p
+        // 확대한 원의 크기로 배율을 정한다.
+        case .zoom: zoom = min(max(p.distance(to: target) / radius, 1.2), 8)
+        }
     }
 }
 

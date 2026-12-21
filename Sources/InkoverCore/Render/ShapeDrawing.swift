@@ -6,7 +6,7 @@ extension Renderer {
         let alpha = a.style.color.alpha
         // 반투명한 색은 겹친 부분이 더 진해지지 않도록 한 장으로 그린 뒤 투명하게 한다.
         // 형광펜은 아래 그림과 직접 섞어야 하고, 가리기는 언제나 불투명하다.
-        if alpha < 1, a.kind != .highlight, a.kind != .redact {
+        if alpha < 1, a.kind.usesColor, a.kind != .highlight, a.kind != .redact {
             // 범위를 좁히지 않으면 주석마다 그림 전체 크기의 레이어가 생겨 매우 느리다. 글자 가장자리만큼 여유를 둔다.
             ctx.clip(to: a.paintBounds(scale: scale).insetBy(dx: -4 * scale, dy: -4 * scale))
             ctx.setAlpha(alpha)
@@ -86,6 +86,17 @@ extension Renderer {
             drawText(NSAttributedString(string: text, attributes: [
                 .font: a.style.font(scale: scale), .foregroundColor: color,
             ]), at: origin, ctx)
+        case .image(let id, let frame, let opacity, let turns):
+            guard let image = asset(id) else { return }
+            ctx.setAlpha(opacity)
+            ctx.interpolationQuality = .high
+            // 돌린 이미지는 가로세로가 바뀐 채로 frame 을 채운다.
+            ctx.translateBy(x: frame.midX, y: frame.midY)
+            ctx.rotate(by: CGFloat(turns) * .pi / 2)
+            let size = turns % 2 == 0 ? frame.size : CGSize(width: frame.height, height: frame.width)
+            ctx.drawImage(image, in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+        case .magnifier(let lens):
+            drawLens(lens, a.style, state, ctx)
         case .ruler(let s):
             RulerShape(s, style: a.style, scale: scale).draw(ctx, color: a.style.color, drawText: drawText)
         case .pixelate, .blur, .erase, .spotlight:
@@ -104,6 +115,34 @@ extension Renderer {
         ctx.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let gray = ctx.data?.load(as: UInt8.self) else { return false }
         return gray < 128
+    }
+
+    /// 가린 결과를 확대해 보여 준다. 원본을 확대하면 가린 내용이 드러난다.
+    private func drawLens(_ lens: Lens, _ style: Style, _ state: EditState, _ ctx: CGContext) {
+        let width = style.lineWidth(scale: scale)
+        ctx.setLineWidth(width * 0.6)
+        ctx.strokeEllipse(in: lens.sourceCircle)
+        if let (from, to) = lens.connector { ctx.strokeLineSegments(between: [from, to]) }
+        let circle = lens.targetCircle
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 2 * scale), blur: Lens.shadowRadius * scale,
+                      color: CGColor(gray: 0, alpha: 0.35))
+        ctx.setFillColor(.white)
+        ctx.fillEllipse(in: circle)
+        ctx.restoreGState()
+        if let (image, area) = coveredImage(for: state) {
+            ctx.saveGState()
+            ctx.addEllipse(in: circle)
+            ctx.clip()
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: lens.target.x, y: lens.target.y)
+            ctx.scaleBy(x: lens.zoom, y: lens.zoom)
+            ctx.translateBy(x: -lens.source.x, y: -lens.source.y)
+            ctx.drawImage(image, in: area)
+            ctx.restoreGState()
+        }
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: circle)
     }
 
     private func drawClosed(_ path: CGPath, _ style: Style, _ ctx: CGContext) {

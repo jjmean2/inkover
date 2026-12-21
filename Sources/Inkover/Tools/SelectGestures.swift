@@ -55,13 +55,15 @@ final class HandleGesture: Gesture {
         handle = a.handles(scale: model.scale).first { $0.role == visible.role } ?? visible
         offset = CGPoint(x: handle.position.x - p.x, y: handle.position.y - p.y)
         let r = a.bounds(scale: model.scale)
-        ratio = a.kind == .freehand && r.height > 0 ? r.width / r.height : 1
+        ratio = (a.kind == .freehand || a.kind == .image) && r.height > 0 ? r.width / r.height : 1
     }
 
     func drag(to p: Pointer) {
         var q = CGPoint(x: p.point.x + offset.x, y: p.point.y + offset.y)
         // 번호의 삐침은 중심에서 45° 단위로, 나머지는 맞은편을 기준으로 맞춘다.
-        if p.shift, let anchor = handle.anchor {
+        // 이미지는 모서리를 끌면 비율을 지키고, ⇧ 를 누르면 자유롭게 늘인다.
+        let keepsRatio = original.kind == .image ? !p.shift : p.shift
+        if keepsRatio, let anchor = handle.anchor {
             q = constrain(q, from: anchor, kind: handle.role == .tail ? .line : original.kind, ratio: ratio)
         }
         var a = original

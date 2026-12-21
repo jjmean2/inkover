@@ -288,6 +288,47 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: 이미지
+
+    /// 이미지를 얹는다. `beside` 면 작업 영역 오른쪽에 붙이고, 아니면 `center` 에 둔다.
+    func addImage(_ image: LoadedImage, center: CGPoint, beside: Bool) {
+        let id = renderer.add(image.image)
+        // 눈에 보이는 크기가 같도록 배율을 맞추고, 너무 크면 작업 영역 안에 들어오게 줄인다.
+        var size = CGSize(width: CGFloat(image.image.width) * scale / image.scale, height: CGFloat(image.image.height) * scale / image.scale)
+        let area = visibleRect
+        if !beside {
+            let fit = min(area.width * 0.9 / size.width, area.height * 0.9 / size.height, 1)
+            size = CGSize(width: (size.width * fit).rounded(), height: (size.height * fit).rounded())
+        }
+        let origin = beside ? CGPoint(x: area.maxX, y: area.minY)
+                            : CGPoint(x: (center.x - size.width / 2).rounded(), y: (center.y - size.height / 2).rounded())
+        let a = Annotation(.image(id, frame: CGRect(origin: origin, size: size), opacity: 1, turns: 0))
+        edit { $0.annotations.append(a) }
+        tool = .select
+        selection = [a.id]
+    }
+
+    func toggleOpacity() {
+        changeSelected {
+            if case .image(let id, let frame, let opacity, let turns) = $0.content {
+                $0.content = .image(id, frame: frame, opacity: opacity < 1 ? 1 : 0.5, turns: turns)
+            }
+        }
+    }
+
+    /// 지금 보이는 결과를 새 원본으로 삼는다. 이후의 블러·자르기는 주석까지 포함한 그림에 작용한다.
+    func rasterize() {
+        guard let image = renderer.export(state) else { return }
+        let base = renderer.add(image)
+        edit { state in
+            let dim = state.spotlightDim
+            state = EditState()
+            state.base = base
+            state.spotlightDim = dim
+        }
+        selection = []
+    }
+
     // MARK: 영역 명령
 
     func cropToRegion() {

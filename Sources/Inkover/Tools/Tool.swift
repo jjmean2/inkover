@@ -4,7 +4,7 @@ enum Tool: Hashable, CaseIterable {
     case select
     case draw(Annotation.Kind)
 
-    static let allCases: [Tool] = [.select] + Annotation.Kind.allCases.map(Tool.draw)
+    static let allCases: [Tool] = [.select] + Annotation.Kind.allCases.filter(\.isTool).map(Tool.draw)
 
     /// 한글 입력 상태에서도 동작하도록 글자가 아니라 키 위치(ANSI)로 구분한다.
     var key: (code: UInt16, label: String) {
@@ -20,6 +20,8 @@ enum Tool: Hashable, CaseIterable {
             case .freehand: return (2, "D")
             case .highlight: return (4, "H")
             case .spotlight: return (1, "S")
+            case .magnifier: return (46, "M")
+            case .image: return (UInt16.max, "")
             case .number: return (8, "C")
             case .pixelate: return (35, "P")
             case .blur: return (11, "B")
@@ -43,6 +45,8 @@ enum Tool: Hashable, CaseIterable {
             case .freehand: return "자유 그리기"
             case .highlight: return "형광펜"
             case .spotlight: return "스포트라이트"
+            case .magnifier: return "돋보기"
+            case .image: return "이미지"
             case .number: return "번호"
             case .pixelate: return "픽셀화"
             case .blur: return "블러"
@@ -66,6 +70,8 @@ enum Tool: Hashable, CaseIterable {
             case .freehand: return "scribble"
             case .highlight: return "highlighter"
             case .spotlight: return "rays"
+            case .magnifier: return "magnifyingglass.circle"
+            case .image: return "photo"
             case .number: return "1.circle"
             case .pixelate: return "squareshape.split.3x3"
             case .blur: return "drop"

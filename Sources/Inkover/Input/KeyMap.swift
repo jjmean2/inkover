@@ -24,6 +24,8 @@ enum KeyCommand: Equatable {
     case number(Int)
     /// 스포트라이트 바깥의 어둡기
     case dim(Int)
+    /// 얹은 이미지를 반투명하게 하거나 되돌린다.
+    case toggleOpacity
     case choose(Tool)
     // 영역은 픽셀 단위로 다룬다.
     case moveRegion(CGFloat, CGFloat)
@@ -82,6 +84,7 @@ enum KeyMap {
         switch kind {
         case .number: return .number(digit)
         case .spotlight: return digit > 0 ? .dim(digit) : nil
+        case .image: return digit == 5 ? .toggleOpacity : nil
         default: return nil
         }
     }
