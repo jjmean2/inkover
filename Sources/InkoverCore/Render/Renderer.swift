@@ -2,23 +2,63 @@ import AppKit
 
 /// 화면 표시와 내보내기가 함께 쓰는 렌더러
 public final class Renderer {
-    public let base: CGImage
     public let scale: CGFloat
     public let colorSpace: CGColorSpace
-    public var fullRect: CGRect { CGRect(x: 0, y: 0, width: base.width, height: base.height) }
+    /// 처음 연 이미지
+    public var base: CGImage { source(nil, 0).image }
+    public var fullRect: CGRect { source(nil, 0).rect }
 
-    private var backgrounds: [String: CGColor] = [:]
-    private let effects: PixelEffects
+    private let original: CGImage
+    private var assets: [UUID: CGImage] = [:]
+    private struct SourceKey: Hashable {
+        let base: UUID?
+        let turns: Int
+    }
+    private var sources: [SourceKey: Source] = [:]
 
     public init(base: CGImage, scale: CGFloat) {
-        self.base = base
+        original = base
         self.scale = scale
         if let space = base.colorSpace, space.model == .rgb, space.supportsOutput {
             colorSpace = space
         } else {
             colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         }
-        effects = PixelEffects(base: base, scale: scale, colorSpace: colorSpace)
+    }
+
+    /// 편집 상태가 ID 로 가리킬 이미지를 맡긴다. 실행 취소로 돌아갈 수 있도록 지우지 않는다.
+    public func add(_ image: CGImage) -> UUID {
+        let id = UUID()
+        assets[id] = image
+        return id
+    }
+
+    public func asset(_ id: UUID) -> CGImage? { assets[id] }
+
+    /// 편집 상태가 가리키는 원본. 원본마다 블러·배경색·검사 결과를 따로 둔다. 같이 쓰면 다른 원본의 픽셀이 나온다.
+    func source(for state: EditState) -> Source { source(state.base, state.turns) }
+
+    private func source(_ base: UUID?, _ turns: Int) -> Source {
+        let key = SourceKey(base: base, turns: ((turns % 4) + 4) % 4)
+        if let source = sources[key] { return source }
+        let image = (base.flatMap { assets[$0] } ?? original).rotated(quarterTurns: key.turns, colorSpace: colorSpace)
+        let source = Source(image: image, effects: PixelEffects(base: image, scale: scale, colorSpace: colorSpace))
+        sources[key] = source
+        return source
+    }
+
+    /// 원본 하나와 그것에서 만든 결과
+    final class Source {
+        let image: CGImage
+        let effects: PixelEffects
+        var backgrounds: [CGRect: CGColor] = [:]
+        var inspected: (covers: [Annotation], area: CGRect, inspector: Inspector, image: CGImage)?
+        var rect: CGRect { CGRect(x: 0, y: 0, width: image.width, height: image.height) }
+
+        init(image: CGImage, effects: PixelEffects) {
+            self.image = image
+            self.effects = effects
+        }
     }
 
     public func export(_ state: EditState) -> CGImage? {
@@ -37,7 +77,7 @@ public final class Renderer {
 
     /// 결과 이미지의 범위. 자른 영역(없으면 원본)에서 시작해 주석이 밖으로 나간 쪽을 여백과 함께 넓힌다.
     public func canvasRect(for state: EditState) -> CGRect {
-        let area = state.crop ?? fullRect
+        let area = state.crop ?? source(for: state).rect
         var left = area.minX, top = area.minY, right = area.maxX, bottom = area.maxY
         let margin = Self.expansionMargin * scale
         // 원본에 작용하는 종류는 영역을 넓히지 않는다.
@@ -58,44 +98,52 @@ public final class Renderer {
 
     /// 원본 이미지가 보이는 범위. 잘라낸 부분은 작업 영역이 넓어져도 다시 드러나면 안 된다.
     public func sourceRect(for state: EditState) -> CGRect {
-        let r = (state.crop ?? fullRect).intersection(fullRect)
+        let full = source(for: state).rect
+        let r = (state.crop ?? full).intersection(full)
         return r.isNull ? .zero : r
     }
 
     /// 넓어진 부분을 채울 색. 보이는 이미지의 가장자리에서 가장 흔한 색이고, 뚜렷하지 않으면 흰색이다.
-    private func background(around source: CGRect) -> CGColor {
-        let key = "\(source)"
-        if let color = backgrounds[key] { return color }
+    private func background(around area: CGRect, of source: Source) -> CGColor {
+        if let color = source.backgrounds[area] { return color }
         var color = NSColor.white.cgColor
-        if !source.isEmpty, let image = base.cropping(to: source), let bitmap = Bitmap(image, colorSpace: colorSpace) {
-            let (p, share) = bitmap.borderColor(PixelBox(CGRect(origin: .zero, size: source.size)))
+        if !area.isEmpty, let image = source.image.cropping(to: area), let bitmap = Bitmap(image, colorSpace: colorSpace) {
+            let (p, share) = bitmap.borderColor(PixelBox(CGRect(origin: .zero, size: area.size)))
             if share >= 0.5 {
                 let alpha = CGFloat(p.a) / 255
                 let parts = [p.r, p.g, p.b].map { alpha > 0 ? min(CGFloat($0) / 255 / alpha, 1) : 0 }
                 color = CGColor(colorSpace: colorSpace, components: parts + [alpha]) ?? color
             }
         }
-        backgrounds[key] = color
+        source.backgrounds[area] = color
         return color
     }
 
     // MARK: 검사
 
-    private var inspected: (covers: [Annotation], area: CGRect, inspector: Inspector)?
-
     /// 간격과 색을 읽을 그림. 잘라내고 가린 결과에서 읽어 감춘 내용이 새지 않게 한다. 다른 주석은 빼고 본다.
     public func inspector(for state: EditState) -> Inspector? {
-        let area = sourceRect(for: state), covers = state.annotations.filter(\.kind.isCover)
-        if let inspected, inspected.covers == covers, inspected.area == area { return inspected.inspector }
-        guard !area.isEmpty, let image = covers.isEmpty ? base.cropping(to: area) : covered(covers, area),
-              let bitmap = Bitmap(image, colorSpace: colorSpace) else { return nil }
-        let inspector = Inspector(bitmap: bitmap, area: area, colorSpace: colorSpace)
-        inspected = (covers, area, inspector)
-        return inspector
+        inspected(state)?.inspector
     }
 
-    private func covered(_ covers: [Annotation], _ area: CGRect) -> CGImage? {
+    /// 자르고 가린 원본. 돋보기도 이것을 확대해야 가린 내용이 드러나지 않는다.
+    func coveredImage(for state: EditState) -> (image: CGImage, area: CGRect)? {
+        inspected(state).map { ($0.image, $0.area) }
+    }
+
+    private func inspected(_ state: EditState) -> (covers: [Annotation], area: CGRect, inspector: Inspector, image: CGImage)? {
+        let source = source(for: state), area = sourceRect(for: state), covers = state.annotations.filter(\.kind.isCover)
+        if let inspected = source.inspected, inspected.covers == covers, inspected.area == area { return inspected }
+        guard !area.isEmpty, let image = covers.isEmpty ? source.image.cropping(to: area) : covered(covers, area, state),
+              let bitmap = Bitmap(image, colorSpace: colorSpace) else { return nil }
+        source.inspected = (covers, area, Inspector(bitmap: bitmap, area: area, colorSpace: colorSpace), image)
+        return source.inspected
+    }
+
+    private func covered(_ covers: [Annotation], _ area: CGRect, _ original: EditState) -> CGImage? {
         var state = EditState()
+        state.base = original.base
+        state.turns = original.turns
         state.crop = area
         state.annotations = covers.map { a in
             // 가리기가 영역 밖으로 나가도 그림의 크기는 `area` 그대로여야 한다.
@@ -107,10 +155,10 @@ public final class Renderer {
     }
 
     /// 아직 놓지 않은 주석을 미리 보여 준다.
-    public func drawPreview(_ annotations: [Annotation], in ctx: CGContext) {
+    public func drawPreview(_ annotations: [Annotation], for state: EditState, in ctx: CGContext) {
         for a in annotations where a.kind.layer == .shapes {
             ctx.saveGState()
-            drawShape(a, ctx)
+            drawShape(a, state, ctx)
             ctx.restoreGState()
         }
     }
@@ -119,7 +167,7 @@ public final class Renderer {
     public func fit(_ rect: CGRect, state: EditState, composite: Bool,
                     padding: CGFloat = 0, minimum: CGFloat = 0) -> CGRect? {
         let area = composite ? canvasRect(for: state) : sourceRect(for: state)
-        guard !area.isEmpty, let image = composite ? export(state) : base.cropping(to: area) else { return nil }
+        guard !area.isEmpty, let image = composite ? export(state) : source(for: state).image.cropping(to: area) else { return nil }
         return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale,
                                  padding: padding, minimum: minimum)?
             .offsetBy(dx: area.minX, dy: area.minY)
@@ -134,21 +182,21 @@ public final class Renderer {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: canvas)
-        fillExpandedArea(canvas, around: source, ctx)
+        fillExpandedArea(canvas, around: source, of: self.source(for: state), ctx)
         drawSource(state, source, ctx)
         dimAroundSpotlights(state, canvas, ctx)
         for a in state.annotations where a.kind.layer == .shapes && a.id != hidden {
             ctx.saveGState()
-            drawShape(a, ctx)
+            drawShape(a, state, ctx)
             ctx.restoreGState()
         }
     }
 
-    private func fillExpandedArea(_ canvas: CGRect, around source: CGRect, _ ctx: CGContext) {
-        guard canvas != source else { return }
-        ctx.setFillColor(background(around: source))
+    private func fillExpandedArea(_ canvas: CGRect, around area: CGRect, of source: Source, _ ctx: CGContext) {
+        guard canvas != area else { return }
+        ctx.setFillColor(background(around: area, of: source))
         ctx.addRect(canvas)
-        ctx.addRect(source)
+        ctx.addRect(area)
         ctx.fillPath(using: .evenOdd)
     }
 
@@ -157,8 +205,9 @@ public final class Renderer {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: source)
-        ctx.drawImage(base, in: fullRect)
-        effects.draw(state.annotations.filter { $0.kind.layer == .pixels }, visible: source, in: ctx)
+        let image = self.source(for: state)
+        ctx.drawImage(image.image, in: image.rect)
+        image.effects.draw(state.annotations.filter { $0.kind.layer == .pixels }, visible: source, in: ctx)
     }
 
     /// 스포트라이트를 모두 합친 바깥을 한 번만 어둡게 한다.
@@ -179,6 +228,22 @@ public final class Renderer {
         }
         ctx.endTransparencyLayer()
         ctx.restoreGState()
+    }
+}
+
+extension CGImage {
+    /// 시계 방향으로 90° 씩 돌린 이미지
+    func rotated(quarterTurns turns: Int, colorSpace: CGColorSpace) -> CGImage {
+        guard turns % 4 != 0 else { return self }
+        let swaps = turns % 2 == 1
+        let w = swaps ? height : width, h = swaps ? width : height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return self }
+        // CoreGraphics 는 원점이 왼쪽 아래이므로 반시계 방향으로 돌리면 화면에서는 시계 방향이 된다.
+        ctx.translateBy(x: CGFloat(w) / 2, y: CGFloat(h) / 2)
+        ctx.rotate(by: -CGFloat(turns) * .pi / 2)
+        ctx.draw(self, in: CGRect(x: -CGFloat(width) / 2, y: -CGFloat(height) / 2, width: CGFloat(width), height: CGFloat(height)))
+        return ctx.makeImage() ?? self
     }
 }
 

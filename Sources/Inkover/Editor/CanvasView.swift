@@ -222,7 +222,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
 
     private func drawProbe(_ ctx: CGContext) {
         guard let probe, let hover else { return }
-        model.renderer.drawPreview(model.preview(probe, at: hover), in: ctx)
+        model.renderer.drawPreview(model.preview(probe, at: hover), for: model.state, in: ctx)
         if case .ruler = probe, let color = model.inspector?.color(at: hover) {
             drawLabel(model.colorFormat.string(color), below: CGPoint(x: hover.x + screenLength(60), y: hover.y + screenLength(18)), swatch: color, ctx)
         }

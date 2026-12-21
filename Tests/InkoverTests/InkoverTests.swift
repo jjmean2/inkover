@@ -97,6 +97,27 @@ final class InkoverTests: XCTestCase {
         }
     }
 
+    /// 원본이 바뀌면 블러·배경색·검사 결과도 새 원본에서 만들어야 한다.
+    func testCachesBelongToTheirBase() throws {
+        let first = sample().image, renderer = Renderer(base: first, scale: 2)
+        let second = try XCTUnwrap(Renderer(base: framed().image, scale: 1).export(EditState()))
+        var state = EditState()
+        state.annotations = [Annotation(.blur, Span(CGRect(x: 250, y: 250, width: 100, height: 100))),
+                             Annotation(.redact, Span(CGRect(x: 700, y: 0, width: 10, height: 10)))]
+        state.crop = CGRect(x: 0, y: 0, width: 590, height: 590)
+        let before = try XCTUnwrap(renderer.export(state))
+        _ = renderer.inspector(for: state)
+        state.base = renderer.add(second)
+        let after = try XCTUnwrap(renderer.export(state))
+        XCTAssertGreaterThan(pixel(after, 300, 300).blueComponent, 0.99, "새 원본의 흰 부분을 블러했다")
+        XCTAssertGreaterThan(pixel(after, 300, 300).redComponent, 0.99)
+        XCTAssertLessThan(pixel(after, 580, 580).redComponent, 0.01)
+        let color = try XCTUnwrap(renderer.inspector(for: state)?.color(at: CGPoint(x: 580, y: 10)))
+        XCTAssertEqual(color.red + color.green, 0, accuracy: 0.01)
+        state.base = nil
+        XCTAssertEqual(pixel(try XCTUnwrap(renderer.export(state)), 300, 300), pixel(before, 300, 300))
+    }
+
     func testCopyKeepsPixelsAndRetinaScale() throws {
         let e = editor()
         drag(e, 50, 50, 200, 150)

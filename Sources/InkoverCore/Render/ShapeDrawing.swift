@@ -2,7 +2,7 @@ import AppKit
 
 /// 원본 위에 얹는 주석 그리기
 extension Renderer {
-    func drawShape(_ a: Annotation, _ ctx: CGContext) {
+    func drawShape(_ a: Annotation, _ state: EditState, _ ctx: CGContext) {
         let alpha = a.style.color.alpha
         // 반투명한 색은 겹친 부분이 더 진해지지 않도록 한 장으로 그린 뒤 투명하게 한다.
         // 형광펜은 아래 그림과 직접 섞어야 하고, 가리기는 언제나 불투명하다.
@@ -11,14 +11,14 @@ extension Renderer {
             ctx.clip(to: a.paintBounds(scale: scale).insetBy(dx: -4 * scale, dy: -4 * scale))
             ctx.setAlpha(alpha)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            drawOpaque(a, ctx)
+            drawOpaque(a, state, ctx)
             ctx.endTransparencyLayer()
         } else {
-            drawOpaque(a, ctx)
+            drawOpaque(a, state, ctx)
         }
     }
 
-    private func drawOpaque(_ a: Annotation, _ ctx: CGContext) {
+    private func drawOpaque(_ a: Annotation, _ state: EditState, _ ctx: CGContext) {
         let color = a.style.color.nsColor.withAlphaComponent(1)
         let width = a.style.lineWidth(scale: scale)
         ctx.setStrokeColor(color.cgColor)
@@ -53,7 +53,7 @@ extension Renderer {
             drawClosed(CGPath(ellipseIn: s.rect, transform: nil), a.style, ctx)
         case .highlight(let s):
             // 곱하기는 어두운 배경에서 보이지 않으므로 반대로 밝힌다.
-            ctx.setBlendMode(isDark(s.rect) ? .screen : .multiply)
+            ctx.setBlendMode(isDark(s.rect, in: source(for: state).image) ? .screen : .multiply)
             ctx.setFillColor(color.withAlphaComponent(0.5 * a.style.color.alpha).cgColor)
             ctx.fill(s.rect)
         case .redact(let s):
@@ -94,9 +94,9 @@ extension Renderer {
     }
 
     /// 원본에서 해당 영역의 평균 밝기가 절반보다 어두운지
-    private func isDark(_ rect: CGRect) -> Bool {
-        let r = rect.integral.intersection(fullRect)
-        guard !r.isEmpty, let part = base.cropping(to: r),
+    private func isDark(_ rect: CGRect, in image: CGImage) -> Bool {
+        let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !r.isEmpty, let part = image.cropping(to: r),
               let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
         else { return false }
