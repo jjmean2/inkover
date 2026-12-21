@@ -16,7 +16,7 @@ struct RulerShape {
         let value = style.usesPixels ? pixels : pixels / scale
         // 2배율에서는 0.5pt 단위가 나올 수 있다.
         let number = abs(value - value.rounded()) < 0.05 ? String(Int(value.rounded())) : String(format: "%.1f", value)
-        text = NSAttributedString(string: style.usesPixels ? number + "px" : number, attributes: [
+        text = NSAttributedString(string: number + (style.usesPixels ? "px" : "pt"), attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: style.fontSize(scale: scale) * 0.6, weight: .semibold),
             .foregroundColor: style.color.contrasting,
         ])

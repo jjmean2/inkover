@@ -1,42 +1,9 @@
 import Foundation
 import InkoverCore
 
-/// 주석을 누르면 고르거나 옮기고, 빈 곳을 끌면 영역을, ⇧ 와 함께 끌면 여러 주석을 고른다. ⌥ 와 함께 주석을 끌면 복제한다.
-@MainActor
-func startSelecting(_ p: Pointer, in host: GestureHost) -> Gesture? {
-    let model = host.model
-    // 영역이 있으면 그 안의 주석보다 영역을 먼저 잡는다.
-    if !p.shift, !p.option, let region = model.region, let part = RegionPart(of: region, at: p.point, reach: host.screenLength(8)) {
-        return EditRegionGesture(model, region, part, from: p.point)
-    }
-    model.region = nil
-    guard let a = model.hit(p.point) else {
-        if p.shift { return MarqueeGesture(model, from: p.point) }
-        model.selection = []
-        return RegionGesture(model, from: p.point)
-    }
-    if p.option {
-        if !model.selection.contains(a.id) { model.select(a) }
-        return MoveGesture(model, from: p.point, duplicating: true)
-    }
-    if p.shift {
-        model.selection.formSymmetricDifference([a.id])
-        return model.selection.contains(a.id) ? MoveGesture(model, from: p.point) : nil
-    }
-    if model.selection.contains(a.id), p.clicks < 2 || a.kind != .text {
-        // 여러 개 중 하나를 눌렀다가 안 움직이고 떼면 그것만 남긴다.
-        return MoveGesture(model, from: p.point, selectingIfStill: a)
-    }
-    model.select(a)
-    if a.kind == .text, p.clicks == 2 {
-        host.beginText(a, undoingTo: model.state)
-        return nil
-    }
-    return MoveGesture(model, from: p.point)
-}
-
 /// 선택한 주석 옮기기
 final class MoveGesture: Gesture {
+    let cursor: CursorShape? = .grabbing
     private let model: EditorModel
     private let old: EditState
     private var last: CGPoint
@@ -93,9 +60,12 @@ final class HandleGesture: Gesture {
 
     func drag(to p: Pointer) {
         var q = CGPoint(x: p.point.x + offset.x, y: p.point.y + offset.y)
-        if p.shift, let anchor = handle.anchor { q = constrain(q, from: anchor, kind: original.kind, ratio: ratio) }
+        // 번호의 삐침은 중심에서 45° 단위로, 나머지는 맞은편을 기준으로 맞춘다.
+        if p.shift, let anchor = handle.anchor {
+            q = constrain(q, from: anchor, kind: handle.role == .tail ? .line : original.kind, ratio: ratio)
+        }
         var a = original
-        a.moveHandle(handle.role, to: q, scale: model.scale)
+        a.moveHandle(handle.role, to: q, scale: model.scale, free: p.option)
         model.update(original.id) { $0 = a }
     }
 

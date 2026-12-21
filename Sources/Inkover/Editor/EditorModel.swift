@@ -220,10 +220,10 @@ final class EditorModel: ObservableObject {
     /// 마지막 번호의 다음 값
     var nextNumber: Int { (state.annotations.last { $0.number != nil }?.number ?? 0) + 1 }
 
-    /// 새 번호의 삐침은 마지막 번호를 따른다.
-    var nextTail: CGPoint? {
+    /// 새 번호의 삐침은 마지막 번호의 방향만 따르고 길이는 기본 핀이다. 지시선은 번호마다 가리킬 곳이 다르다.
+    var nextTail: Annotation.Tail? {
         guard let last = state.annotations.last(where: { $0.number != nil }) else { return Annotation.Content.defaultTail }
-        return last.tail
+        return last.tail?.pin
     }
 
     // MARK: 영역

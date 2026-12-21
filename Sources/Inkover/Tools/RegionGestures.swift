@@ -21,6 +21,7 @@ enum RegionPart: Equatable {
 
 /// 영역을 옮기거나 크기를 바꾼다. 작업 영역을 벗어나지 않고 정수 픽셀에 맞는다.
 final class EditRegionGesture: Gesture {
+    var cursor: CursorShape? { part == .inside ? .grabbing : nil }
     private let model: EditorModel
     private let original: CGRect
     private let part: RegionPart

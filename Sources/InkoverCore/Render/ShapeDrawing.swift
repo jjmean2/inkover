@@ -63,11 +63,18 @@ extension Renderer {
             let shape = BadgeShape(center: center, radius: a.style.badgeRadius(scale: scale), tail: tail)
             let r = shape.circle
             ctx.fillEllipse(in: r)
-            if let path = shape.tailPath {
+            if let path = shape.pinPath {
                 // 테두리를 함께 그어 뾰족한 끝을 둥글린다.
                 ctx.setLineWidth(shape.radius * BadgeShape.tipRounding * 2)
                 ctx.addPath(path)
                 ctx.drawPath(using: .fillStroke)
+            }
+            if shape.tail?.hasLeader == true, let from = shape.pinTip, let to = shape.target {
+                // 도면의 지시선처럼 가리키는 면에 점을 찍는다.
+                ctx.setLineWidth(shape.radius * BadgeShape.leaderWidth)
+                ctx.strokeLineSegments(between: [from, to])
+                let dot = shape.radius * BadgeShape.dotRadius
+                ctx.fillEllipse(in: CGRect(x: to.x - dot, y: to.y - dot, width: dot * 2, height: dot * 2))
             }
             let text = NSAttributedString(string: "\(number)", attributes: [
                 .font: NSFont.systemFont(ofSize: r.width * (number > 99 ? 0.42 : 0.58), weight: .bold),

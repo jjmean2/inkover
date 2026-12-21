@@ -14,6 +14,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private var held: (code: UInt16, probe: Probe)?
     /// 마우스가 있는 이미지 좌표
     private var hover: CGPoint?
+    /// 끄는 동안 모양을 바꾸지 않는 동작에서 쓸 누르기 전 모양
+    private var lastCursor = CursorShape.arrow
     /// 뷰 좌표를 정할 때 쓰는 작업 영역. 드래그 중에 영역이 넓어져도 좌표가 흔들리지 않게 고정해 둔다.
     private var layoutRect = CGRect.zero
     /// 작업 영역의 왼쪽 위가 놓인 뷰 좌표
@@ -240,6 +242,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         if case .guide = held?.probe, !event.modifierFlags.contains(.option) { releaseProbe() }
         // ⌘ 를 누르고 있으면 다른 키를 떼도 keyUp 이 오지 않을 수 있다.
         if event.modifierFlags.contains(.command) { releaseProbe() }
+        if let hover { cursor(at: hover, flags: event.modifierFlags).nsCursor.set() }
         super.flagsChanged(with: event)
     }
 
@@ -272,22 +275,21 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
 
     override func cursorUpdate(with event: NSEvent) { updateCursor() }
 
+    /// 마우스가 움직이지 않아도 도구, 선택, 확대, 보조 키가 바뀌면 다시 정한다.
     private func updateCursor() {
         // 글자 입력창 위에서는 입력창이 모양을 정한다.
         guard let hover, window?.isKeyWindow == true, textEditor?.frame.contains(viewPoint(hover)) != true else { return }
-        cursor(at: hover).set()
+        cursor(at: hover).nsCursor.set()
     }
 
-    private func cursor(at p: CGPoint) -> NSCursor {
-        guard held == nil else { return .crosshair }
-        guard model.tool == .select else { return model.tool == .draw(.text) ? .iBeam : .crosshair }
-        guard let region = model.region, let part = RegionPart(of: region, at: p, reach: screenLength(8)) else { return .arrow }
-        switch part {
-        case .inside: return .openHand
-        case .edge(_, nil): return .resizeLeftRight
-        case .edge(nil, _): return .resizeUpDown
-        case .edge: return .crosshair
+    func cursor(at p: CGPoint, flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> CursorShape {
+        if let gesture { return gesture.cursor ?? lastCursor }
+        guard held == nil, editingID == nil else { return held == nil ? .arrow : .crosshair }
+        let pointer = Pointer(point: p, shift: flags.contains(.shift), command: flags.contains(.command), option: flags.contains(.option))
+        lastCursor = CursorShape(pressTarget(at: pointer, in: self), tool: model.tool) { [model] id in
+            model.state[id].map { a in let r = a.bounds(scale: model.scale); return CGPoint(x: r.midX, y: r.midY) }
         }
+        return lastCursor
     }
 
     // MARK: 마우스
@@ -304,6 +306,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             return
         }
         gesture = startGesture(pointer(event), in: self)
+        hover = imagePoint(event)
+        updateCursor()
         needsDisplay = true
     }
 
@@ -316,6 +320,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     override func mouseUp(with event: NSEvent) {
         gesture?.end()
         gesture = nil
+        updateCursor()
         needsDisplay = true
         // 드래그 동안 미뤄 둔 영역 변경을 반영한다.
         DispatchQueue.main.async { MainActor.assumeIsolated { self.modelChanged() } }
@@ -541,12 +546,26 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
 
     @objc func zoomIn(_ sender: Any?) { zoom(by: 1.25) }
     @objc func zoomOut(_ sender: Any?) { zoom(by: 0.8) }
-    @objc func actualSize(_ sender: Any?) { enclosingScrollView?.magnification = 1; layoutCanvas(); needsDisplay = true }
-
-    private func zoom(by factor: CGFloat) {
+    @objc func actualSize(_ sender: Any?) {
         guard let scroll = enclosingScrollView else { return }
-        scroll.magnification *= factor
+        zoom(by: 1 / scroll.magnification)
+    }
+
+    /// `p`(뷰 좌표, 없으면 화면 가운데)에 있는 이미지 지점이 화면의 같은 자리에 남도록 확대한다.
+    func zoom(by factor: CGFloat, at p: CGPoint? = nil) {
+        guard gesture == nil, let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView, old = scroll.magnification
+        let p = p ?? CGPoint(x: clip.bounds.midX, y: clip.bounds.midY)
+        let anchor = imagePoint(inView: p)
+        // 화면에서의 위치는 확대 전 배율로 잰 거리다.
+        let onScreen = CGPoint(x: (p.x - clip.bounds.minX) * old, y: (p.y - clip.bounds.minY) * old)
+        scroll.magnification = min(max(old * factor, scroll.minMagnification), scroll.maxMagnification)
         layoutCanvas()
+        let new = scroll.magnification, q = viewPoint(anchor)
+        let target = NSRect(origin: CGPoint(x: q.x - onScreen.x / new, y: q.y - onScreen.y / new), size: clip.bounds.size)
+        clip.scroll(to: clip.backingAlignedRect(clip.constrainBoundsRect(target), options: .alignAllEdgesNearest).origin)
+        scroll.reflectScrolledClipView(clip)
+        updateCursor()
         needsDisplay = true
     }
 

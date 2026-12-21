@@ -3,6 +3,25 @@ import InkoverCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// ⌘ 와 함께 휠을 굴리면 마우스 위치를 중심으로 확대한다. 캔버스 밖에서도 받도록 스크롤 뷰에서 처리한다.
+final class ZoomingScrollView: NSScrollView {
+    weak var canvas: CanvasView?
+    /// 트랙패드 동작이 ⌘ 와 함께 시작했는지. 도중에 ⌘ 를 떼거나 관성으로 이어져도 확대와 이동이 섞이지 않게 한다.
+    private var isZooming = false
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began { isZooming = event.modifierFlags.contains(.command) }
+        let isGesture = !event.phase.isEmpty || !event.momentumPhase.isEmpty
+        let zooms = isGesture ? isZooming : event.modifierFlags.contains(.command)
+        guard zooms, let canvas else { return super.scrollWheel(with: event) }
+        if !event.momentumPhase.isEmpty { return }
+        // 기기 방향을 기준으로, 위로 굴리면 확대한다.
+        let delta = event.scrollingDeltaY * (event.isDirectionInvertedFromDevice ? -1 : 1)
+        let factor = event.hasPreciseScrollingDeltas ? exp(delta * 0.01) : pow(1.1, delta)
+        canvas.zoom(by: factor, at: canvas.convert(event.locationInWindow, from: nil))
+    }
+}
+
 /// 많이 축소해 캔버스가 창보다 작아지면 가운데에 둔다.
 /// 캔버스 크기를 정수로 내려서 생기는 1pt 미만의 틈은 무시해야 화면이 미세하게 움직이지 않는다.
 private final class CenteringClipView: NSClipView {
@@ -56,10 +75,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         toolbar.frame = NSRect(x: 0, y: size.height - Self.toolbarHeight, width: size.width, height: Self.toolbarHeight)
         toolbar.autoresizingMask = [.width, .minYMargin]
 
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height - Self.toolbarHeight))
+        let scroll = ZoomingScrollView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height - Self.toolbarHeight))
         scroll.autoresizingMask = [.width, .height]
         scroll.contentView = CenteringClipView()
         scroll.documentView = canvas
+        scroll.canvas = canvas
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true

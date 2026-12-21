@@ -2,6 +2,7 @@ import AppKit
 import InkoverCore
 import XCTest
 @testable import Inkover
+@testable import InkoverCore
 
 @MainActor
 final class InkoverTests: XCTestCase {
@@ -956,7 +957,8 @@ final class InkoverTests: XCTestCase {
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
         let span = Span(CGPoint(x: 420, y: 380), CGPoint(x: 180, y: 250))
-        for content in [.number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: CGPoint(x: -2, y: 1)),
+        for content in [.number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -2, y: 1))),
+                        .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -1.2, y: 1), stretchesPin: true)),
                         .number(42, at: span.end, tail: Annotation.Content.defaultTail), .ruler(Span(CGPoint(x: 100, y: 300), CGPoint(x: 400, y: 300))), .ruler(Span(CGPoint(x: 300, y: 300), CGPoint(x: 300, y: 310))),
                         .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
                         .freehand([CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 380), CGPoint(x: 400, y: 220)])] as [Annotation.Content] {
@@ -1036,22 +1038,87 @@ final class InkoverTests: XCTestCase {
         let e = editor()
         key(e, 8)
         drag(e, 100, 100, 100, 100)
-        XCTAssertEqual(e.model.state.annotations[0].tail, CGPoint(x: 0, y: 1.5))
+        XCTAssertEqual(e.model.state.annotations[0].tail, Annotation.Tail(tip: CGPoint(x: 0, y: 1.5)))
         let r = e.model.style.badgeRadius(scale: 1)
-        drag(e, 100, 100 + r * 1.5, 100 + r * 3, 100)
-        XCTAssertEqual(e.model.state.annotations.count, 1)
-        XCTAssertEqual(e.model.state.annotations[0].tail!.x, 3, accuracy: 0.001)
-        XCTAssertEqual(e.model.state.annotations[0].tail!.y, 0, accuracy: 0.001)
+        func tail(_ i: Int = 0) -> Annotation.Tail? { e.model.state.annotations[i].tail }
+        // 가까우면 방향만 바뀌고 길이는 늘 같다.
+        drag(e, 100, 100 + r * 1.5, 100 + r * 2, 100)
+        XCTAssertEqual(tail()!.tip.x, 1.5, accuracy: 0.001)
+        XCTAssertEqual(tail()!.tip.y, 0, accuracy: 0.001)
+        XCTAssertFalse(tail()!.hasLeader)
+        // 멀면 지시선
+        drag(e, 100 + r * 1.5, 100, 100 + r * 6, 100 + r * 3)
+        XCTAssertEqual(tail(), Annotation.Tail(tip: CGPoint(x: 6, y: 3)))
+        XCTAssertTrue(tail()!.hasLeader)
+        XCTAssertNotNil(e.model.hit(CGPoint(x: (100 + r * 4) * 2, y: (100 + r * 2) * 2)), "지시선도 잡힌다")
+        // ⌥ 는 핀을 늘이고, ⇧ 는 45° 단위로 맞춘다.
+        drag(e, 100 + r * 6, 100 + r * 3, 100 + r * 3, 100 + r * 2.5, flags: .option)
+        XCTAssertEqual(tail(), Annotation.Tail(tip: CGPoint(x: 3, y: 2.5), stretchesPin: true))
+        drag(e, 100 + r * 3, 100 + r * 2.5, 100 + r * 3, 100 + r * 2.6, flags: .shift)
+        XCTAssertEqual(tail()!.tip.x, tail()!.tip.y, accuracy: 0.001)
         key(e, 23)
         XCTAssertEqual(e.model.state.annotations[0].number, 5)
-        XCTAssertNotNil(e.model.state.annotations[0].tail, "번호를 바꿔도 삐침은 남는다")
-        XCTAssertNotNil(e.model.hit(CGPoint(x: (100 + r * 2.5) * 2, y: 200)))
+        XCTAssertNotNil(tail(), "번호를 바꿔도 삐침은 남는다")
+        // 다음 번호는 방향만 따르고 길이는 기본 핀
         drag(e, 200, 200, 200, 200)
-        XCTAssertEqual(e.model.state.annotations[1].tail, e.model.state.annotations[0].tail, "다음 번호는 같은 방향")
-        drag(e, 200 + r * 3, 200, 200, 200)
-        XCTAssertNil(e.model.state.annotations[1].tail, "원 안에 놓으면 없어진다")
+        XCTAssertEqual(tail(1)!.length, 1.5, accuracy: 0.001)
+        XCTAssertEqual(tail(1)!.tip.x, tail(1)!.tip.y, accuracy: 0.001)
+        drag(e, 200 + r * 1.06, 200 + r * 1.06, 200, 200)
+        XCTAssertNil(tail(1), "원 안에 놓으면 없어진다")
         drag(e, 200, 200 + r * 1.5, 200, 200 + r * 2)
-        XCTAssertNotNil(e.model.state.annotations[1].tail, "없어진 삐침도 다시 끌어낸다")
+        XCTAssertNotNil(tail(1), "없어진 삐침도 다시 끌어낸다")
+    }
+
+    func testRulerShowsUnit() throws {
+        var style = Style()
+        let s = Span(CGPoint(x: 0, y: 10), CGPoint(x: 120, y: 10))
+        XCTAssertEqual(RulerShape(s, style: style, scale: 2).text.string, "60pt")
+        style.usesPixels = true
+        XCTAssertEqual(RulerShape(s, style: style, scale: 2).text.string, "120px")
+    }
+
+    func testCursorFollowsWhatAPressWouldDo() {
+        let e = threeBoxes()
+        func shape(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> CursorShape {
+            e.canvas.cursor(at: CGPoint(x: x * 2, y: y * 2), flags: flags)
+        }
+        XCTAssertEqual(shape(400, 300), .arrow)
+        XCTAssertEqual(shape(70, 70), .grab)
+        XCTAssertEqual(shape(70, 70, .option), .copy)
+        XCTAssertEqual(shape(400, 300, .shift), .crosshair)
+        drag(e, 70, 70, 70, 70)
+        // 오른쪽에서 왼쪽으로 그린 것도 손잡이가 있는 쪽으로 정한다.
+        e.model.edit { $0.annotations[0].span = Span(CGPoint(x: 180, y: 180), CGPoint(x: 100, y: 100)) }
+        XCTAssertEqual(shape(50, 50), .resize(x: -1, y: -1))
+        XCTAssertEqual(shape(90, 70), .resize(x: 1, y: 0))
+        key(e, 0)
+        XCTAssertEqual(shape(400, 300), .crosshair)
+        XCTAssertEqual(shape(400, 300, .command), .arrow, "⌘ 는 선택 도구를 빌린다")
+        key(e, 17)
+        XCTAssertEqual(shape(400, 300), .text)
+        key(e, 9)
+        drag(e, 300, 200, 400, 300)
+        XCTAssertEqual(shape(350, 250), .grab)
+        XCTAssertEqual(shape(300, 250), .resize(x: -1, y: 0))
+        XCTAssertEqual(shape(400, 300), .resize(x: 1, y: 1))
+        XCTAssertEqual(CursorShape(.handle(UUID(), Annotation(.arrow, Span(.zero, CGPoint(x: 9, y: 9))).handles(scale: 1)[2]), tool: .select) { _ in .zero },
+                       .crosshair)
+    }
+
+    func testZoomKeepsPointUnderMouse() {
+        let e = editor()
+        let scroll = e.canvas.enclosingScrollView!
+        let window = windowPoint(e, 450, 120), before = e.canvas.convert(window, from: nil)
+        let image = CGPoint(x: (before.x - e.canvas.contentOrigin.x) * 2, y: (before.y - e.canvas.contentOrigin.y) * 2)
+        for factor in [1.7, 1.7, 0.4] as [CGFloat] {
+            e.canvas.zoom(by: factor, at: e.canvas.convert(window, from: nil))
+            let p = e.canvas.convert(window, from: nil)
+            XCTAssertEqual((p.x - e.canvas.contentOrigin.x) * 2, image.x, accuracy: 2 / scroll.magnification)
+            XCTAssertEqual((p.y - e.canvas.contentOrigin.y) * 2, image.y, accuracy: 2 / scroll.magnification)
+        }
+        XCTAssertEqual(scroll.magnification, 1.156, accuracy: 0.001)
+        e.canvas.actualSize(nil)
+        XCTAssertEqual(scroll.magnification, 1)
     }
 
     func testHandleInGroupChangesOnlyItsAnnotation() {
@@ -1202,7 +1269,7 @@ final class InkoverTests: XCTestCase {
         key(n, 8)
         for (i, tail) in [CGPoint(x: 0, y: 1.5), CGPoint(x: 1.5, y: 0), CGPoint(x: -2, y: -2), CGPoint(x: 4, y: 1)].enumerated() {
             drag(n, 80 + CGFloat(i) * 110, 120, 80 + CGFloat(i) * 110, 120)
-            n.model.updateLive { $0.annotations[i].tail = tail }
+            n.model.updateLive { $0.annotations[i].tail = Annotation.Tail(tip: tail, stretchesPin: i == 2) }
         }
         n.model.setSize(4)
         key(n, 0); drag(n, 60, 250, 250, 200)

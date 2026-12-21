@@ -7,11 +7,6 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
     model.region = nil
     switch kind {
     case .text:
-        if let a = model.hit(p.point), a.kind == .text {
-            model.select(a)
-            host.beginText(a, undoingTo: old)
-            return nil
-        }
         // 누른 곳이 첫 줄의 가운데쯤 오게 한다.
         let origin = CGPoint(x: p.point.x, y: p.point.y - model.style.fontSize(scale: model.scale) * 0.6)
         let a = Annotation(.text("", at: origin), style: model.style)

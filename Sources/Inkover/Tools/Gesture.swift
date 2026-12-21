@@ -18,10 +18,13 @@ protocol Gesture: AnyObject {
     var marquee: CGRect? { get }
     func drag(to p: Pointer)
     func end()
+    /// 끄는 동안의 마우스 모양. nil 이면 누르기 전 모양을 그대로 둔다.
+    var cursor: CursorShape? { get }
 }
 
 extension Gesture {
     var marquee: CGRect? { nil }
+    var cursor: CursorShape? { nil }
     func end() {}
 }
 
@@ -46,19 +49,4 @@ func visibleHandles(of a: Annotation, in host: GestureHost) -> [Annotation.Handl
         func shift(_ e: Annotation.Handle.Edge?) -> CGFloat { e == nil ? 0 : e == .start ? -out : out }
         return handle.moved(to: CGPoint(x: handle.position.x + shift(x), y: handle.position.y + shift(y)))
     }
-}
-
-/// 누른 곳과 지금 도구에 맞는 동작을 시작한다.
-@MainActor
-func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
-    let model = host.model
-    // 여러 개를 골랐어도 손잡이는 그것이 달린 주석만 바꾼다. 겹치면 위에 있는 주석이 먼저다.
-    for a in model.selectedAll.reversed() {
-        if let handle = visibleHandles(of: a, in: host).first(where: { $0.position.distance(to: p.point) <= host.screenLength(8) }) {
-            return HandleGesture(model, a, handle, from: p.point)
-        }
-    }
-    // 다른 도구를 쓰는 중에도 ⌘ 를 누르면 선택 도구처럼 동작한다.
-    guard !p.command, case .draw(let kind) = model.tool else { return startSelecting(p, in: host) }
-    return startDrawing(kind, p, in: host)
 }
