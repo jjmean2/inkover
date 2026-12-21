@@ -26,6 +26,7 @@ enum KeyCommand: Equatable {
     case dim(Int)
     /// 얹은 이미지를 반투명하게 하거나 되돌린다.
     case toggleOpacity
+    case toggleBackdrop
     case choose(Tool)
     // 영역은 픽셀 단위로 다룬다.
     case moveRegion(CGFloat, CGFloat)
@@ -110,6 +111,7 @@ enum KeyMap {
         case 53: return .cancel // esc
         case 51, 117: return .delete
         case 3: return .fit // F
+        case 40: return .toggleBackdrop // K
         case 48: return c.shift ? .copyTextColor : .copyColor // tab
         case 33: return .resize(-1) // [
         case 30: return .resize(1) // ]

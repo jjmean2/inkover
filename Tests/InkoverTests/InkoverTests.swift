@@ -952,6 +952,113 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.annotations.count, 2)
     }
 
+    // MARK: 회전, 크기, 배경
+
+    /// 여러 종류의 주석이 있는 상태
+    private func richState() -> EditState {
+        var state = EditState()
+        state.crop = CGRect(x: 40, y: 30, width: 1000, height: 700)
+        state.annotations = [
+            Annotation(.arrow(Span(CGPoint(x: 100, y: 100), CGPoint(x: 600, y: 300)), bend: 0.3)),
+            Annotation(.blur, Span(CGRect(x: 200, y: 20, width: 300, height: 100))),
+            Annotation(.rectangle, Span(CGRect(x: 700, y: 400, width: 200, height: 150))),
+            Annotation(.text("가로 글자", at: CGPoint(x: 120, y: 500))),
+            Annotation(.number(3, at: CGPoint(x: 900, y: 150), tail: Annotation.Tail(tip: CGPoint(x: 1.5, y: 0)))),
+            Annotation(.ruler, Span(CGPoint(x: 300, y: 650), CGPoint(x: 500, y: 650))),
+            Annotation(.freehand([CGPoint(x: 50, y: 600), CGPoint(x: 90, y: 640), CGPoint(x: 130, y: 610)])),
+        ]
+        return state
+    }
+
+    func testFourTurnsRestoreEverything() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        let original = richState()
+        var state = original
+        for _ in 0..<4 { state.rotate(clockwise: true, size: renderer.imageSize(for: state), scale: 2) }
+        XCTAssertEqual(state.turns, 0)
+        let before = try XCTUnwrap(renderer.export(original)), after = try XCTUnwrap(renderer.export(state))
+        XCTAssertEqual([after.width, after.height], [before.width, before.height])
+        for (x, y) in [(100, 100), (400, 300), (700, 520), (150, 480), (880, 130)] { XCTAssertEqual(pixel(after, x, y), pixel(before, x, y)) }
+        state.rotate(clockwise: false, size: renderer.imageSize(for: state), scale: 2)
+        state.rotate(clockwise: true, size: renderer.imageSize(for: state), scale: 2)
+        XCTAssertEqual(state.crop, original.crop)
+    }
+
+    /// 돌린 결과는 결과를 돌린 것과 같다. 글자와 번호만 똑바로 선다.
+    func testRotatedExportMatchesRotatedImage() throws {
+        let renderer = Renderer(base: sample().image, scale: 2)
+        var state = richState()
+        state.annotations.removeAll { $0.kind == .text || $0.kind == .number || $0.kind == .ruler }
+        let before = try XCTUnwrap(renderer.export(state))
+        state.rotate(clockwise: true, size: renderer.imageSize(for: state), scale: 2)
+        let after = try XCTUnwrap(renderer.export(state))
+        XCTAssertEqual([after.width, after.height], [before.height, before.width])
+        for (x, y) in [(10, 10), (300, 150), (500, 250), (700, 500), (900, 600), (60, 600)] {
+            // 시계 방향: (x, y) 는 (높이 - 1 - y, x) 로 간다.
+            XCTAssertEqual(pixel(after, before.height - 1 - y, x), pixel(before, x, y), "(\(x), \(y))")
+        }
+        // 글자는 똑바로 서 있다.
+        var text = EditState()
+        text.annotations = [Annotation(.text("가로", at: CGPoint(x: 100, y: 100)))]
+        let width = text.annotations[0].bounds(scale: 2).width
+        text.rotate(clockwise: true, size: renderer.imageSize(for: text), scale: 2)
+        XCTAssertEqual(text.annotations[0].bounds(scale: 2).width, width, accuracy: 0.001)
+    }
+
+    func testRotateIsOneUndoStepAndRefits() throws {
+        let e = editor()
+        drag(e, 50, 50, 200, 100)
+        e.canvas.rotateClockwise(nil)
+        XCTAssertEqual(e.model.visibleRect.size, CGSize(width: 800, height: 1200))
+        settle()
+        XCTAssertEqual(e.model.state.annotations[0].span, Span(CGPoint(x: 700, y: 100), CGPoint(x: 600, y: 400)))
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.visibleRect.size, CGSize(width: 1200, height: 800))
+        XCTAssertEqual(e.model.state.annotations[0].span, Span(CGPoint(x: 100, y: 100), CGPoint(x: 400, y: 200)))
+    }
+
+    func testOutputScale() throws {
+        let e = editor()
+        drag(e, 50, 50, 200, 100)
+        e.model.setOutputScale(0.5)
+        let out = try XCTUnwrap(e.model.exportImage())
+        XCTAssertEqual([out.image.width, out.image.height], [600, 400])
+        XCTAssertEqual(out.scale, 2, "DPI 는 그대로라 보이는 크기도 절반이다")
+        XCTAssertEqual(e.model.outputSize, CGSize(width: 600, height: 400))
+        XCTAssertTrue(e.model.hasUnexportedEdits)
+        e.canvas.undo(nil)
+        XCTAssertEqual(try XCTUnwrap(e.model.exportImage()).image.width, 1200)
+    }
+
+    func testBackdrop() throws {
+        let e = editor(framed(scale: 2))
+        key(e, 40)
+        settle()
+        let backdrop = try XCTUnwrap(e.model.state.backdrop)
+        let pad = Int(backdrop.padding * 2)
+        let out = try XCTUnwrap(e.model.exportImage()).image
+        XCTAssertEqual([out.width, out.height], [600 + pad * 2, 600 + pad * 2])
+        let corner = pixel(out, 2, 2), expected = Backdrop.fills[0].colors[0]
+        XCTAssertEqual(corner.redComponent, expected.red, accuracy: 0.05)
+        XCTAssertEqual(pixel(out, pad + 1, pad + 1).alphaComponent, 1)
+        XCTAssertNotEqual(pixel(out, pad + 1, pad + 1), NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), "모서리가 둥글게 깎인다")
+        XCTAssertEqual(pixel(out, pad + 300, pad + 300), pixel(framed().image, 300, 300))
+        // 배경을 켜도 마우스 좌표는 이미지 기준이다.
+        // 테스트의 좌표는 화면에 보이는 범위(배경 포함)의 왼쪽 위가 기준이다.
+        key(e, 7)
+        let p = backdrop.padding
+        drag(e, 50 + p, 50 + p, 100 + p, 100 + p)
+        XCTAssertEqual(e.model.state.annotations[0].span, Span(CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 200)))
+        // 병합해도 배경은 합치지 않는다.
+        e.canvas.rasterize(nil)
+        XCTAssertEqual(e.model.visibleRect.size, CGSize(width: 600, height: 600))
+        XCTAssertNotNil(e.model.state.backdrop)
+        key(e, 40)
+        XCTAssertNil(e.model.state.backdrop)
+        e.canvas.undo(nil)
+        XCTAssertEqual(e.model.state.backdrop, backdrop)
+    }
+
     // MARK: 모양과 합성 순서
 
     func testSizeIsContinuous() {
@@ -1429,6 +1536,8 @@ final class InkoverTests: XCTestCase {
         key(m, 53); key(m, 46); drag(m, 120, 60, 140, 60)
         putRedImage(m); m.canvas.paste(nil); key(m, 23)
         try snap(m, "lens.png")
+        key(m, 53); key(m, 40)
+        try snap(m, "backdrop.png")
     }
 
     // MARK: 내용에 맞춤

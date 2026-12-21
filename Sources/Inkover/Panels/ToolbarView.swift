@@ -23,6 +23,7 @@ struct ToolbarView: View {
                 if model.canFit {
                     Button("맞춤", action: fit).buttonStyle(.bordered).help("영역을 내용에 맞추기 (\(model.region == nil ? "F" : "A"))")
                 }
+                sizeMenu
                 Button("저장", action: save).buttonStyle(.bordered).help("PNG 로 저장 (⌘S)")
                 Button("복사", action: copy).buttonStyle(.borderedProminent).help("이미지 복사 (⌘C)")
             }
@@ -32,6 +33,22 @@ struct ToolbarView: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.bar)
+    }
+
+    /// 결과 이미지의 크기와 배율
+    private var sizeMenu: some View {
+        let size = model.outputSize
+        return Menu {
+            ForEach([0.25, 0.5, 0.75, 1, 1.5, 2] as [CGFloat], id: \.self) { value in
+                Button("\(Int(value * 100))%\(model.state.outputScale == value ? " ✓" : "")") { model.setOutputScale(value) }
+            }
+        } label: {
+            // 천 단위 쉼표 없이 적는다.
+            Text(verbatim: "\(Int(size.width))×\(Int(size.height))")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("복사하거나 저장할 이미지의 크기 (px)")
     }
 
     /// 가리기 세 종류는 버튼 하나로 묶고, 종류는 속성 막대에서 고른다.
@@ -78,8 +95,10 @@ private struct PropertyBar: View {
             if kinds.contains(where: \.canFill) { fill }
             if kinds.contains(where: \.canDash) { dash }
             if kinds.contains(.spotlight) { dim }
-            if kinds.isEmpty {
-                Text("빈 곳을 끌면 영역 선택, ⇧ 와 함께 끌면 여러 주석 선택").foregroundStyle(.secondary)
+            if kinds.isEmpty, let backdrop = model.state.backdrop {
+                backdropOptions(backdrop)
+            } else if kinds.isEmpty {
+                Text("빈 곳을 끌면 영역 선택, ⇧ 와 함께 끌면 여러 주석 선택. K 는 배경").foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if let notice = model.notice { Text(notice).fixedSize().foregroundStyle(.secondary) }
@@ -97,6 +116,37 @@ private struct PropertyBar: View {
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
         .help("선택 도구에서는 B, P, E, X 키로도 바꿀 수 있습니다")
+    }
+
+    private func backdropOptions(_ backdrop: Backdrop) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 4) {
+                ForEach(Array(Backdrop.fills.enumerated()), id: \.offset) { index, fill in
+                    Button { model.setBackdrop { $0.fill = index } } label: {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(LinearGradient(colors: fill.colors.map { Color(nsColor: $0.nsColor) }, startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 18, height: 18)
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: backdrop.fill == index ? 2 : 0))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.gray.opacity(0.4)))
+                    }
+                    .help(fill.name)
+                    .accessibilityLabel(fill.name)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("여백").foregroundStyle(.secondary)
+                Slider(value: Binding(get: { backdrop.padding }, set: { new in model.setBackdrop(merging: "padding") { $0.padding = new.rounded() } }),
+                       in: 0...160).frame(width: 90)
+            }
+            HStack(spacing: 6) {
+                Text("모서리").foregroundStyle(.secondary)
+                Slider(value: Binding(get: { backdrop.cornerRadius }, set: { new in model.setBackdrop(merging: "radius") { $0.cornerRadius = new.rounded() } }),
+                       in: 0...40).frame(width: 70)
+            }
+            Toggle("그림자", isOn: Binding(get: { backdrop.hasShadow }, set: { new in model.setBackdrop { $0.hasShadow = new } }))
+                .toggleStyle(.checkbox)
+            Button("배경 끄기") { model.toggleBackdrop() }.buttonStyle(.bordered).help("K")
+        }
     }
 
     private var textOnly: some View {

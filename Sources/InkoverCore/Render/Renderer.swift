@@ -8,6 +8,9 @@ public final class Renderer {
     public var base: CGImage { source(nil, 0).image }
     public var fullRect: CGRect { source(nil, 0).rect }
 
+    /// 편집 상태가 가리키는 원본의 크기 (돌린 뒤)
+    public func imageSize(for state: EditState) -> CGSize { source(for: state).rect.size }
+
     private let original: CGImage
     private var assets: [UUID: CGImage] = [:]
     private struct SourceKey: Hashable {
@@ -61,16 +64,37 @@ public final class Renderer {
         }
     }
 
+    /// 배경과 크기 배율까지 적용한 결과
     public func export(_ state: EditState) -> CGImage? {
-        let area = canvasRect(for: state)
-        guard let ctx = CGContext(data: nil, width: Int(area.width), height: Int(area.height),
-                                  bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.translateBy(x: 0, y: area.height)
-        ctx.scaleBy(x: 1, y: -1)
+        render(state, area: outputRect(for: state), outputScale: state.outputScale)
+    }
+
+    /// 배경과 크기 배율을 빼고, 편집 좌표 그대로의 결과. 병합과 맞춤이 쓴다.
+    public func exportContent(_ state: EditState) -> CGImage? {
+        var plain = state
+        plain.backdrop = nil
+        return render(plain, area: canvasRect(for: plain), outputScale: 1)
+    }
+
+    private func render(_ state: EditState, area: CGRect, outputScale: CGFloat) -> CGImage? {
+        let width = Int((area.width * outputScale).rounded()), height = Int((area.height * outputScale).rounded())
+        guard width > 0, height > 0, let ctx = CGContext(data: nil, width: width, height: height,
+                                                         bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: outputScale, y: -outputScale)
         ctx.translateBy(x: -area.minX, y: -area.minY)
         draw(state, in: ctx)
         return ctx.makeImage()
+    }
+
+    /// 화면과 결과 이미지에 보이는 범위. 배경이 있으면 그만큼 넓다.
+    public func outputRect(for state: EditState) -> CGRect {
+        let canvas = canvasRect(for: state)
+        guard let backdrop = state.backdrop else { return canvas }
+        let pad = (backdrop.padding * scale).rounded()
+        return canvas.insetBy(dx: -pad, dy: -pad)
     }
 
     // MARK: 영역
@@ -151,7 +175,7 @@ public final class Renderer {
             a.isClipped = true
             return a
         }
-        return export(state)
+        return exportContent(state)
     }
 
     /// 아직 놓지 않은 주석을 미리 보여 준다.
@@ -167,7 +191,7 @@ public final class Renderer {
     public func fit(_ rect: CGRect, state: EditState, composite: Bool,
                     padding: CGFloat = 0, minimum: CGFloat = 0) -> CGRect? {
         let area = composite ? canvasRect(for: state) : sourceRect(for: state)
-        guard !area.isEmpty, let image = composite ? export(state) : source(for: state).image.cropping(to: area) else { return nil }
+        guard !area.isEmpty, let image = composite ? exportContent(state) : source(for: state).image.cropping(to: area) else { return nil }
         return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale,
                                  padding: padding, minimum: minimum)?
             .offsetBy(dx: area.minX, dy: area.minY)
@@ -181,6 +205,7 @@ public final class Renderer {
         let canvas = canvasRect(for: state), source = sourceRect(for: state)
         ctx.saveGState()
         defer { ctx.restoreGState() }
+        if let backdrop = state.backdrop { drawBackdrop(backdrop, around: canvas, outputRect(for: state), ctx) }
         ctx.clip(to: canvas)
         fillExpandedArea(canvas, around: source, of: self.source(for: state), ctx)
         drawSource(state, source, ctx)
@@ -192,6 +217,48 @@ public final class Renderer {
             drawShape(a, state, ctx)
             ctx.restoreGState()
         }
+    }
+
+    /// 배경과 그림자는 이미지 크기나 배경 설정이 바뀔 때만 달라지므로 한 번 그려 두고 다시 쓴다.
+    private var backdropCache: (key: [CGFloat], image: CGImage)?
+
+    /// 배경을 칠하고, 이미지 자리에 그림자를 드리운 뒤 모서리를 둥글게 깎는다.
+    private func drawBackdrop(_ backdrop: Backdrop, around canvas: CGRect, _ output: CGRect, _ ctx: CGContext) {
+        let radius = min(backdrop.cornerRadius * scale, canvas.width / 2, canvas.height / 2)
+        let shape = CGPath(roundedRect: canvas, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let key = [CGFloat(backdrop.fill), radius, backdrop.hasShadow ? 1 : 0, canvas.minX, canvas.minY, canvas.width, canvas.height,
+                   output.minX, output.minY, output.width, output.height]
+        if backdropCache?.key != key, let layer = CGContext(data: nil, width: Int(output.width), height: Int(output.height),
+                                                            bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            layer.translateBy(x: 0, y: output.height)
+            layer.scaleBy(x: 1, y: -1)
+            layer.translateBy(x: -output.minX, y: -output.minY)
+            paintBackdrop(backdrop, shape, output, layer)
+            backdropCache = layer.makeImage().map { (key, $0) }
+        }
+        if let image = backdropCache?.image { ctx.drawImage(image, in: output) } else { paintBackdrop(backdrop, shape, output, ctx) }
+        ctx.addPath(shape)
+        ctx.clip()
+    }
+
+    private func paintBackdrop(_ backdrop: Backdrop, _ shape: CGPath, _ output: CGRect, _ ctx: CGContext) {
+        let colors = Backdrop.fills[min(max(backdrop.fill, 0), Backdrop.fills.count - 1)].colors.map(\.nsColor.cgColor)
+        ctx.saveGState()
+        ctx.clip(to: output)
+        if colors.count > 1, let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: nil) {
+            ctx.drawLinearGradient(gradient, start: output.origin, end: CGPoint(x: output.maxX, y: output.maxY), options: [])
+        } else {
+            ctx.setFillColor(colors[0])
+            ctx.fill(output)
+        }
+        if backdrop.hasShadow {
+            ctx.setShadow(offset: CGSize(width: 0, height: 8 * scale), blur: 28 * scale, color: CGColor(gray: 0, alpha: 0.4))
+            ctx.addPath(shape)
+            ctx.setFillColor(.black)
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
     }
 
     private func fillExpandedArea(_ canvas: CGRect, around area: CGRect, of source: Source, _ ctx: CGContext) {

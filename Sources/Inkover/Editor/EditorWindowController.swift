@@ -49,7 +49,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
         let margin = CanvasView.gutter * 2
-        let image = NSSize(width: model.visibleRect.width / model.scale, height: model.visibleRect.height / model.scale)
+        let image = NSSize(width: model.displayRect.width / model.scale, height: model.displayRect.height / model.scale)
         let size = NSSize(width: min(max(image.width + margin, 980), screen.width * 0.9),
                           height: min(max(image.height + margin + Self.toolbarHeight, 420), screen.height * 0.9))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),

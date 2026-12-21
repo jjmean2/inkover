@@ -49,6 +49,8 @@ final class EditorModel: ObservableObject {
 
     /// 주석이 넘친 만큼 넓어진 작업 영역
     var visibleRect: CGRect { renderer.canvasRect(for: state) }
+    /// 화면에 보이는 범위. 배경이 있으면 그만큼 넓다.
+    var displayRect: CGRect { renderer.outputRect(for: state) }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     /// 복사하거나 저장하지 않은 편집이 있는지
@@ -318,15 +320,50 @@ final class EditorModel: ObservableObject {
 
     /// 지금 보이는 결과를 새 원본으로 삼는다. 이후의 블러·자르기는 주석까지 포함한 그림에 작용한다.
     func rasterize() {
-        guard let image = renderer.export(state) else { return }
+        // 배경과 크기 배율은 합치지 않고 그대로 둔다.
+        guard let image = renderer.exportContent(state) else { return }
         let base = renderer.add(image)
         edit { state in
-            let dim = state.spotlightDim
-            state = EditState()
-            state.base = base
-            state.spotlightDim = dim
+            var new = EditState()
+            new.base = base
+            new.spotlightDim = state.spotlightDim
+            new.outputScale = state.outputScale
+            new.backdrop = state.backdrop
+            state = new
         }
         selection = []
+    }
+
+    // MARK: 회전, 크기, 배경
+
+    func rotate(clockwise: Bool) {
+        let size = renderer.imageSize(for: state)
+        edit { $0.rotate(clockwise: clockwise, size: size, scale: scale) }
+        region = nil
+    }
+
+    /// 결과 이미지의 픽셀 크기
+    var outputSize: CGSize {
+        let r = displayRect
+        return CGSize(width: (r.width * state.outputScale).rounded(), height: (r.height * state.outputScale).rounded())
+    }
+
+    func setOutputScale(_ value: CGFloat) { edit { $0.outputScale = value } }
+
+    /// 껐다 다시 켜면 마지막 설정으로 돌아온다.
+    private var lastBackdrop = Backdrop()
+
+    func toggleBackdrop() {
+        edit { $0.backdrop = $0.backdrop == nil ? lastBackdrop : nil }
+    }
+
+    func setBackdrop(merging key: String? = nil, _ change: (inout Backdrop) -> Void) {
+        guard var backdrop = state.backdrop else { return }
+        change(&backdrop)
+        lastBackdrop = backdrop
+        let old = state
+        state.backdrop = backdrop
+        record(since: old, merging: key.map { "backdrop " + $0 })
     }
 
     // MARK: 영역 명령

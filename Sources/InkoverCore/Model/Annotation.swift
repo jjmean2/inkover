@@ -462,6 +462,33 @@ public struct Annotation: Identifiable, Equatable {
                                           y: y == .start ? anchor.y - new.height : anchor.y))
     }
 
+    /// 원본을 90° 돌릴 때 함께 돌린다. `map` 은 점을 옮기는 함수다.
+    mutating func rotate(clockwise: Bool, scale: CGFloat, map: (CGPoint) -> CGPoint) {
+        func mapped(_ s: Span) -> Span { Span(map(s.start), map(s.end)) }
+        func box(_ r: CGRect) -> CGRect { mapped(Span(r)).rect }
+        switch content {
+        case .arrow(let s, let bend):
+            // 돌려도 왼쪽·오른쪽이 바뀌지 않으므로 휜 방향은 그대로다.
+            content = .arrow(mapped(s), bend: bend)
+        case .line(let s), .rectangle(let s), .ellipse(let s), .highlight(let s), .spotlight(let s),
+             .pixelate(let s), .blur(let s), .erase(let s), .redact(let s), .ruler(let s):
+            content = Content(kind, mapped(s))
+        case .freehand(let points):
+            content = .freehand(points.map(map))
+        case .text(let text, _):
+            content = .text(text, at: box(bounds(scale: scale)).origin)
+        case .number(let number, let center, let tail):
+            let turn: (CGPoint) -> CGPoint = clockwise ? { CGPoint(x: -$0.y, y: $0.x) } : { CGPoint(x: $0.y, y: -$0.x) }
+            content = .number(number, at: map(center), tail: tail.map { Tail(tip: turn($0.tip), stretchesPin: $0.stretchesPin) })
+        case .image(let id, let frame, let opacity, let turns):
+            content = .image(id, frame: box(frame), opacity: opacity, turns: (turns + (clockwise ? 1 : 3)) % 4)
+        case .magnifier(var lens):
+            lens.source = map(lens.source)
+            lens.target = map(lens.target)
+            content = .magnifier(lens)
+        }
+    }
+
     public mutating func translate(dx: CGFloat, dy: CGFloat) {
         isClipped = false
         let d = CGPoint(x: dx, y: dy)

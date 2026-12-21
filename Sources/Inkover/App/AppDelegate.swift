@@ -194,6 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             item("자르기 되돌리기", #selector(CanvasView.resetCrop(_:)), ""),
             item("병합", #selector(CanvasView.rasterize(_:)), "r", [.command, .shift]),
+            .separator(),
+            item("시계 방향으로 회전", #selector(CanvasView.rotateClockwise(_:)), "r"),
+            item("반시계 방향으로 회전", #selector(CanvasView.rotateCounterclockwise(_:)), "l"),
         ])
         submenu("보기", [
             item("확대", #selector(CanvasView.zoomIn(_:)), "="),
@@ -201,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("실제 크기", #selector(CanvasView.actualSize(_:)), "0"),
             item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
             .separator(),
+            item("배경 (K)", #selector(CanvasView.toggleBackdrop(_:)), ""),
             item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main

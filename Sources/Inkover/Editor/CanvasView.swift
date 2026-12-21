@@ -56,7 +56,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     /// 이미지가 창보다 작아도 옮길 수 있도록, 끝까지 밀었을 때 이미지가 조금 남을 만큼 둘레에 여백을 둔다.
     @objc func layoutCanvas() {
         guard gesture == nil, editingID == nil else { return }
-        let r = model.visibleRect
+        let r = model.displayRect
         let size = CGSize(width: r.width / model.scale, height: r.height / model.scale)
         let clip = superview as? NSClipView
         let viewport = clip?.bounds.size ?? .zero
@@ -91,7 +91,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     /// 이미지 전체가 보이게 하고 가운데에 둔다. 작은 이미지는 키우지 않는다.
     @objc func fitToWindow(_ sender: Any?) {
         guard let scroll = enclosingScrollView else { return }
-        let r = model.visibleRect, margin = Self.gutter * 2
+        let r = model.displayRect, margin = Self.gutter * 2
         scroll.magnification = min(scroll.frame.width / (r.width / model.scale + margin),
                                    scroll.frame.height / (r.height / model.scale + margin), 1)
         layoutCanvas()
@@ -369,6 +369,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         case .number(let digit): model.typeNumber(digit)
         case .dim(let dim): model.setSpotlightDim(dim)
         case .toggleOpacity: model.toggleOpacity()
+        case .toggleBackdrop: model.toggleBackdrop()
         case .moveRegion(let dx, let dy): if let r = model.region { model.moveRegion(r, dx: dx, dy: dy) }
         case .resizeRegion(let dx, let dy):
             if let r = model.region { model.setRegion(CGRect(x: r.minX, y: r.minY, width: max(r.width + dx, 4), height: max(r.height + dy, 4))) }
@@ -546,6 +547,21 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         guard let image = LoadedImage(pasteboard: pasteboard) else { return model.show("클립보드에 이미지가 없습니다") }
         let clip = enclosingScrollView?.contentView.bounds ?? bounds
         model.addImage(image, center: imagePoint(inView: CGPoint(x: clip.midX, y: clip.midY)), beside: beside)
+    }
+
+    @objc func rotateClockwise(_ sender: Any?) { rotate(clockwise: true) }
+    @objc func rotateCounterclockwise(_ sender: Any?) { rotate(clockwise: false) }
+
+    private func rotate(clockwise: Bool) {
+        commitText()
+        model.rotate(clockwise: clockwise)
+        // 가로세로가 바뀌므로 창에 다시 맞춘다.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.fitToWindow(nil) } }
+    }
+
+    @objc func toggleBackdrop(_ sender: Any?) {
+        commitText()
+        model.toggleBackdrop()
     }
 
     @objc func rasterize(_ sender: Any?) {
