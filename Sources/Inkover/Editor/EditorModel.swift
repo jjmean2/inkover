@@ -298,12 +298,17 @@ final class EditorModel: ObservableObject {
         // 눈에 보이는 크기가 같도록 배율을 맞추고, 너무 크면 작업 영역 안에 들어오게 줄인다.
         var size = CGSize(width: CGFloat(image.image.width) * scale / image.scale, height: CGFloat(image.image.height) * scale / image.scale)
         let area = visibleRect
-        if !beside {
-            let fit = min(area.width * 0.9 / size.width, area.height * 0.9 / size.height, 1)
+        var origin = CGPoint(x: (center.x - size.width / 2).rounded(), y: (center.y - size.height / 2).rounded())
+        if beside {
+            origin = CGPoint(x: area.maxX, y: area.minY)
+        } else if size == renderer.imageSize(for: state) {
+            // 원본과 같은 크기면 전후 비교용이므로 그대로 겹친다.
+            origin = renderer.sourceRect(for: state).origin == .zero ? .zero : area.origin
+        } else if size.width > area.width || size.height > area.height {
+            let fit = min(area.width / size.width, area.height / size.height)
             size = CGSize(width: (size.width * fit).rounded(), height: (size.height * fit).rounded())
+            origin = CGPoint(x: (center.x - size.width / 2).rounded(), y: (center.y - size.height / 2).rounded())
         }
-        let origin = beside ? CGPoint(x: area.maxX, y: area.minY)
-                            : CGPoint(x: (center.x - size.width / 2).rounded(), y: (center.y - size.height / 2).rounded())
         let a = Annotation(.image(id, frame: CGRect(origin: origin, size: size), opacity: 1, turns: 0))
         edit { $0.annotations.append(a) }
         tool = .select

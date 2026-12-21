@@ -879,6 +879,10 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.selected!.bounds(scale: 2).origin, CGPoint(x: 600, y: 0))
         XCTAssertEqual(e.model.visibleRect.maxX, 600 + 200 + 16)
         XCTAssertFalse(Tool.allCases.contains(.draw(.image)))
+        // 원본과 같은 크기면 줄이지 않고 그대로 겹친다.
+        LoadedImage(image: framed(scale: 2).image, scale: 2).write(to: e.canvas.pasteboard)
+        e.canvas.paste(nil)
+        XCTAssertEqual(e.model.selected!.bounds(scale: 2), CGRect(x: 0, y: 0, width: 600, height: 600))
         // 이 창에서 복사한 결과는 다시 얹지 않는다.
         e.canvas.copy(nil)
         let count = e.model.state.annotations.count
@@ -979,9 +983,15 @@ final class InkoverTests: XCTestCase {
         let before = try XCTUnwrap(renderer.export(original)), after = try XCTUnwrap(renderer.export(state))
         XCTAssertEqual([after.width, after.height], [before.width, before.height])
         for (x, y) in [(100, 100), (400, 300), (700, 520), (150, 480), (880, 130)] { XCTAssertEqual(pixel(after, x, y), pixel(before, x, y)) }
-        state.rotate(clockwise: false, size: renderer.imageSize(for: state), scale: 2)
         state.rotate(clockwise: true, size: renderer.imageSize(for: state), scale: 2)
+        state.rotate(clockwise: false, size: renderer.imageSize(for: state), scale: 2)
         XCTAssertEqual(state.crop, original.crop)
+        for (a, b) in zip(state.annotations, original.annotations) {
+            let x = a.bounds(scale: 2), y = b.bounds(scale: 2)
+            XCTAssertEqual(x.minX, y.minX, accuracy: 1e-9, "\(a.kind)")
+            XCTAssertEqual(x.minY, y.minY, accuracy: 1e-9, "\(a.kind)")
+            XCTAssertEqual(x.size, y.size)
+        }
     }
 
     /// 돌린 결과는 결과를 돌린 것과 같다. 글자와 번호만 똑바로 선다.
@@ -989,13 +999,33 @@ final class InkoverTests: XCTestCase {
         let renderer = Renderer(base: sample().image, scale: 2)
         var state = richState()
         state.annotations.removeAll { $0.kind == .text || $0.kind == .number || $0.kind == .ruler }
+        // 왼쪽과 오른쪽이 다른 이미지를 얹어 방향을 확인한다.
+        let overlay = CGContext(data: nil, width: 120, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        overlay.setFillColor(CGColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1))
+        overlay.fill(CGRect(x: 0, y: 0, width: 120, height: 60))
+        overlay.setFillColor(CGColor(srgbRed: 0.9, green: 0, blue: 0.9, alpha: 1))
+        overlay.fill(CGRect(x: 0, y: 30, width: 40, height: 30)) // 왼쪽 위 (CoreGraphics 는 아래가 원점)
+        state.annotations.append(Annotation(.image(renderer.add(overlay.makeImage()!), frame: CGRect(x: 600, y: 120, width: 240, height: 120), opacity: 1, turns: 0)))
         let before = try XCTUnwrap(renderer.export(state))
-        state.rotate(clockwise: true, size: renderer.imageSize(for: state), scale: 2)
-        let after = try XCTUnwrap(renderer.export(state))
-        XCTAssertEqual([after.width, after.height], [before.height, before.width])
-        for (x, y) in [(10, 10), (300, 150), (500, 250), (700, 500), (900, 600), (60, 600)] {
-            // 시계 방향: (x, y) 는 (높이 - 1 - y, x) 로 간다.
-            XCTAssertEqual(pixel(after, before.height - 1 - y, x), pixel(before, x, y), "(\(x), \(y))")
+        for clockwise in [true, false] {
+            var rotated = state
+            rotated.rotate(clockwise: clockwise, size: renderer.imageSize(for: rotated), scale: 2)
+            let after = try XCTUnwrap(renderer.export(rotated))
+            XCTAssertEqual([after.width, after.height], [before.height, before.width])
+            let a = NSBitmapImageRep(cgImage: before), b = NSBitmapImageRep(cgImage: after)
+            var differing = 0
+            for y in stride(from: 0, to: before.height, by: 2) {
+                for x in stride(from: 0, to: before.width, by: 2) {
+                    // 시계 방향: (x, y) 는 (높이 - 1 - y, x) 로, 반시계 방향: (y, 너비 - 1 - x) 로 간다.
+                    let p = clockwise ? (before.height - 1 - y, x) : (y, before.width - 1 - x)
+                    let c = a.colorAt(x: x, y: y)!, d = b.colorAt(x: p.0, y: p.1)!
+                    let m = max(abs(c.redComponent - d.redComponent), abs(c.greenComponent - d.greenComponent), abs(c.blueComponent - d.blueComponent))
+                    if m > 0.25 { differing += 1 }
+                }
+            }
+            // 휜 화살표와 원의 가장자리는 돌리면 안티에일리어싱이 조금 달라지므로 눈에 띄는 차이만 센다.
+            XCTAssertEqual(differing, 0, "시계 방향: \(clockwise)")
         }
         // 글자는 똑바로 서 있다.
         var text = EditState()

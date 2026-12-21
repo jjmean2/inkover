@@ -475,8 +475,11 @@ public struct Annotation: Identifiable, Equatable {
             content = Content(kind, mapped(s))
         case .freehand(let points):
             content = .freehand(points.map(map))
-        case .text(let text, _):
-            content = .text(text, at: box(bounds(scale: scale)).origin)
+        case .text(let text, let origin):
+            // 글자는 똑바로 서 있어 크기가 그대로이므로 가운데를 옮긴다. 상자의 모서리를 쓰면 돌렸다 되돌릴 때 어긋난다.
+            let size = bounds(scale: scale).size
+            let center = map(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2))
+            content = .text(text, at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
         case .number(let number, let center, let tail):
             let turn: (CGPoint) -> CGPoint = clockwise ? { CGPoint(x: -$0.y, y: $0.x) } : { CGPoint(x: $0.y, y: -$0.x) }
             content = .number(number, at: map(center), tail: tail.map { Tail(tip: turn($0.tip), stretchesPin: $0.stretchesPin) })
