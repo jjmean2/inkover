@@ -142,6 +142,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         if editingID == nil { drawSelection(ctx) }
         drawRegion(ctx, model.visibleRect)
         drawProbe(ctx)
+        drawGuides(ctx)
         if let marquee = gesture?.marquee {
             ctx.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor)
             ctx.fill(marquee)
@@ -209,6 +210,18 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             ctx.fill(CGRect(x: box.minX + pad * 0.7, y: box.minY + pad * 0.7, width: side * 0.8, height: box.height - pad * 1.4))
         }
         text.draw(at: CGPoint(x: box.minX + pad + side, y: box.minY + pad / 2))
+    }
+
+    /// 끄는 동안 붙은 정렬선을 작업 영역 끝까지 긋는다.
+    private func drawGuides(_ ctx: CGContext) {
+        guard let guides = gesture?.guides, !guides.isEmpty else { return }
+        let area = model.displayRect
+        ctx.setStrokeColor(NSColor.systemPink.cgColor)
+        ctx.setLineWidth(screenLength(1))
+        for g in guides {
+            ctx.strokeLineSegments(between: g.vertical ? [CGPoint(x: g.position, y: area.minY), CGPoint(x: g.position, y: area.maxY)]
+                                                       : [CGPoint(x: area.minX, y: g.position), CGPoint(x: area.maxX, y: g.position)])
+        }
     }
 
     // MARK: 자와 가이드

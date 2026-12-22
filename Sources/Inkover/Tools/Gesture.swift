@@ -20,11 +20,14 @@ protocol Gesture: AnyObject {
     func end()
     /// 끄는 동안의 마우스 모양. nil 이면 누르기 전 모양을 그대로 둔다.
     var cursor: CursorShape? { get }
+    /// 붙은 정렬선
+    var guides: [SnapGuide] { get }
 }
 
 extension Gesture {
     var marquee: CGRect? { nil }
     var cursor: CursorShape? { nil }
+    var guides: [SnapGuide] { [] }
     func end() {}
 }
 

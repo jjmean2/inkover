@@ -127,8 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         editors.forEach { $0.canvas.needsDisplay = true }
     }
 
+    @objc func toggleSnapping(_ sender: Any?) {
+        let enabled = UserDefaults.standard.object(forKey: Snapper.enabledKey) as? Bool ?? true
+        UserDefaults.standard.set(!enabled, forKey: Snapper.enabledKey)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLoginItem(_:)) { item.state = loginItem.isEnabled ? .on : .off }
+        if item.action == #selector(toggleSnapping(_:)) {
+            item.state = UserDefaults.standard.object(forKey: Snapper.enabledKey) as? Bool ?? true ? .on : .off
+        }
         if item.action == #selector(toggleSelectionBox(_:)) {
             item.state = UserDefaults.standard.bool(forKey: CanvasView.selectionBoxKey) ? .on : .off
         }
@@ -205,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
             .separator(),
             item("배경 (K)", #selector(CanvasView.toggleBackdrop(_:)), ""),
+            item("다른 주석에 맞추기", #selector(toggleSnapping(_:)), ""),
             item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main

@@ -160,6 +160,11 @@ final class EditorModel: ObservableObject {
         record(since: old, merging: key.map { key in "\(key) \(selection.map(\.uuidString).sorted())" })
     }
 
+    /// 손그림 모양을 새로 뽑는다.
+    func reshuffleSketch() {
+        changeSelected { $0.seed = .random(in: 0...UInt64.max) }
+    }
+
     func setSpotlightDim(_ dim: Int) {
         let old = state
         state.spotlightDim = min(max(dim, 1), 9)

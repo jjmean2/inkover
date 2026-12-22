@@ -21,6 +21,8 @@ enum RegionPart: Equatable {
 
 /// 영역을 옮기거나 크기를 바꾼다. 작업 영역을 벗어나지 않고 정수 픽셀에 맞는다.
 final class EditRegionGesture: Gesture {
+    private(set) var guides: [SnapGuide] = []
+    private let snapper: Snapper
     var cursor: CursorShape? { part == .inside ? .grabbing : nil }
     private let model: EditorModel
     private let original: CGRect
@@ -30,8 +32,9 @@ final class EditRegionGesture: Gesture {
     private let underneath: Annotation?
     private var hasMoved = false
 
-    init(_ model: EditorModel, _ region: CGRect, _ part: RegionPart, from p: CGPoint) {
+    init(_ model: EditorModel, _ region: CGRect, _ part: RegionPart, from p: CGPoint, snapReach: CGFloat = 0) {
         self.model = model
+        snapper = Snapper(model, excluding: [], threshold: snapReach)
         original = region
         self.part = part
         from = p
@@ -44,16 +47,23 @@ final class EditRegionGesture: Gesture {
         let d = CGPoint(x: p.point.x - from.x, y: p.point.y - from.y)
         switch part {
         case .inside:
-            model.moveRegion(original, dx: d.x, dy: d.y)
+            let snap = snapper.snap(moving: original.offsetBy(dx: d.x, dy: d.y))
+            guides = snap.guides
+            model.moveRegion(original, dx: d.x + snap.offset.x, dy: d.y + snap.offset.y)
         case .edge(let x, let y):
             var s = Span(original)
-            if x == .start { s.start.x += d.x } else if x == .end { s.end.x += d.x }
-            if y == .start { s.start.y += d.y } else if y == .end { s.end.y += d.y }
+            var corner = CGPoint(x: x == .start ? s.start.x : s.end.x, y: y == .start ? s.start.y : s.end.y)
+            corner = CGPoint(x: corner.x + d.x, y: corner.y + d.y)
+            let snap = snapper.snap(point: corner, x: x != nil, y: y != nil)
+            guides = snap.guides
+            if x == .start { s.start.x = snap.point.x } else if x == .end { s.end.x = snap.point.x }
+            if y == .start { s.start.y = snap.point.y } else if y == .end { s.end.y = snap.point.y }
             model.setRegion(s.rect)
         }
     }
 
     func end() {
+        guides = []
         guard !hasMoved, part == .inside else { return }
         model.region = nil
         if let underneath { model.select(underneath) }

@@ -94,6 +94,7 @@ private struct PropertyBar: View {
             if kinds.contains(where: \.usesSize) { size }
             if kinds.contains(where: \.canFill) { fill }
             if kinds.contains(where: \.canDash) { dash }
+            if kinds.contains(where: \.canSketch) { sketch }
             if kinds.contains(.spotlight) { dim }
             if kinds.isEmpty, let backdrop = model.state.backdrop {
                 backdropOptions(backdrop)
@@ -253,6 +254,16 @@ private struct PropertyBar: View {
     private var dash: some View {
         Toggle("점선", isOn: Binding(get: { model.style.isDashed }, set: { new in model.setStyle { $0.isDashed = new } }))
             .toggleStyle(.checkbox)
+    }
+
+    private var sketch: some View {
+        HStack(spacing: 6) {
+            Toggle("손그림", isOn: Binding(get: { model.style.isSketchy }, set: { new in model.setStyle { $0.isSketchy = new } }))
+                .toggleStyle(.checkbox)
+            if model.style.isSketchy, !model.selection.isEmpty {
+                Button("다른 모양") { model.reshuffleSketch() }.buttonStyle(.bordered).fixedSize().help("손그림의 흔들림을 새로 뽑기")
+            }
+        }
     }
 
     private var dim: some View {

@@ -64,6 +64,8 @@ public struct Annotation: Identifiable, Equatable {
         /// 내용을 덮어 가리는 종류. 서로 바꿀 수 있고, 선택한 영역에 바로 적용할 수 있다.
         public static let covers: [Kind] = [.blur, .pixelate, .erase, .redact]
         public var isCover: Bool { Self.covers.contains(self) }
+        /// 손그림 스타일을 쓸 수 있는 종류
+        public var canSketch: Bool { isLine || canFill || self == .text }
         public var canBeTextOnly: Bool { isCover && self != .redact }
         public var isLine: Bool { self == .arrow || self == .line }
         public var canFill: Bool { self == .rectangle || self == .ellipse }
@@ -79,6 +81,8 @@ public struct Annotation: Identifiable, Equatable {
     public private(set) var id = UUID()
     public var content: Content
     public var style: Style
+    /// 손그림 모양을 정하는 씨앗. 같은 씨앗이면 다시 그려도 같은 모양이다.
+    public var seed = UInt64.random(in: 0...UInt64.max)
     /// 자르기에 걸쳐 잘린 주석. 다시 옮기기 전까지는 작업 영역을 넓히지 않는다.
     public var isClipped = false
 
@@ -94,6 +98,7 @@ public struct Annotation: Identifiable, Equatable {
     public func duplicated() -> Annotation {
         var copy = self
         copy.id = UUID()
+        copy.seed = .random(in: 0...UInt64.max)
         return copy
     }
 
@@ -245,8 +250,12 @@ public struct Annotation: Identifiable, Equatable {
             guard s.length > 0 else { return r }
             let shape = ArrowShape(s, bend: bend, style: style, scale: scale)
             let head = Polyline(points: shape.head).bounds
-            return shape.shaft.map { $0.boundingBoxOfPath.insetBy(dx: -half, dy: -half).union(head) } ?? head
-        case .line, .rectangle, .ellipse, .freehand:
+            let painted = shape.shaft.map { $0.boundingBoxOfPath.insetBy(dx: -half, dy: -half).union(head) } ?? head
+            return style.isSketchy ? painted.insetBy(dx: -sketchPad(scale), dy: -sketchPad(scale)) : painted
+        case .line, .rectangle, .ellipse:
+            let pad = half + (style.isSketchy ? sketchPad(scale) : 0)
+            return r.insetBy(dx: -pad, dy: -pad)
+        case .freehand:
             return r.insetBy(dx: -half, dy: -half)
         case .number(_, _, let tail):
             // 둥글린 끝과 지시선 끝의 점
@@ -260,6 +269,9 @@ public struct Annotation: Identifiable, Equatable {
             return r
         }
     }
+
+    /// 손그림 선이 원래 자리에서 벗어날 수 있는 거리
+    private func sketchPad(_ scale: CGFloat) -> CGFloat { style.sketchAmplitude(scale: scale) * 1.5 + style.lineWidth(scale: scale) }
 
     // MARK: 고르기
 

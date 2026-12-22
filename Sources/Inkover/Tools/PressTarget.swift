@@ -47,27 +47,29 @@ func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model
     let target = pressTarget(at: p, in: host)
     func annotation(_ id: Annotation.ID) -> Annotation { model.state[id]! }
-    if case .region(let part) = target, let region = model.region { return EditRegionGesture(model, region, part, from: p.point) }
+    // 화면에서 6pt 안쪽이면 다른 주석에 붙는다.
+    let reach = host.screenLength(6)
+    if case .region(let part) = target, let region = model.region { return EditRegionGesture(model, region, part, from: p.point, snapReach: reach) }
     if case .handle = target {} else { model.region = nil }
     switch target {
     case .handle(let id, let handle):
-        return HandleGesture(model, annotation(id), handle, from: p.point)
+        return HandleGesture(model, annotation(id), handle, from: p.point, snapReach: reach)
     case .region:
         return nil
     case .move(let id):
         let a = annotation(id)
         if model.selection.contains(id) {
             // 여러 개 중 하나를 눌렀다가 안 움직이고 떼면 그것만 남긴다.
-            return MoveGesture(model, from: p.point, selectingIfStill: a)
+            return MoveGesture(model, from: p.point, selectingIfStill: a, snapReach: reach)
         }
         model.select(a)
-        return MoveGesture(model, from: p.point)
+        return MoveGesture(model, from: p.point, snapReach: reach)
     case .duplicate(let id):
         if !model.selection.contains(id) { model.select(annotation(id)) }
-        return MoveGesture(model, from: p.point, duplicating: true)
+        return MoveGesture(model, from: p.point, duplicating: true, snapReach: reach)
     case .toggle(let id):
         model.selection.formSymmetricDifference([id])
-        return model.selection.contains(id) ? MoveGesture(model, from: p.point) : nil
+        return model.selection.contains(id) ? MoveGesture(model, from: p.point, snapReach: reach) : nil
     case .editText(let id):
         let a = annotation(id)
         model.select(a)

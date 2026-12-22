@@ -32,8 +32,11 @@ final class InkoverTests: XCTestCase {
         return NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3])
     }
 
-    private func editor(_ image: LoadedImage? = nil) -> EditorWindowController {
+    private func editor(_ image: LoadedImage? = nil, snapping: Bool = false) -> EditorWindowController {
         _ = NSApplication.shared
+        // 대부분의 테스트는 픽셀 단위로 위치를 확인하므로 스냅을 끈다.
+        UserDefaults.standard.set(snapping, forKey: Snapper.enabledKey)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: Snapper.enabledKey) }
         let editor = EditorWindowController(image: image ?? sample(), title: "test")
         let board = NSPasteboard(name: .init("inkover-test-\(UUID().uuidString)"))
         editor.canvas.pasteboard = board
@@ -1089,6 +1092,58 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.backdrop, backdrop)
     }
 
+    // MARK: 손그림, 스냅
+
+    func testSketchIsStableAndReshuffles() throws {
+        let renderer = Renderer(base: framed().image, scale: 2)
+        var style = Style(color: .red)
+        style.isSketchy = true
+        var state = EditState()
+        state.annotations = [Annotation(.rectangle, Span(CGRect(x: 100, y: 100, width: 300, height: 200)), style: style)]
+        let first = try XCTUnwrap(renderer.export(state)), again = try XCTUnwrap(renderer.export(state))
+        func data(_ image: CGImage) -> Data { NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])! }
+        XCTAssertEqual(data(first), data(again), "같은 씨앗이면 같은 모양")
+        state.annotations[0].seed &+= 1
+        XCTAssertNotEqual(data(try XCTUnwrap(renderer.export(state))), data(first))
+        state.annotations[0].style.isSketchy = false
+        XCTAssertNotEqual(data(try XCTUnwrap(renderer.export(state))), data(first))
+        XCTAssertNotEqual(state.annotations[0].duplicated().seed, state.annotations[0].seed)
+    }
+
+    func testMovingSnapsToOtherAnnotations() {
+        let e = editor(framed(), snapping: true)
+        key(e, 15)
+        drag(e, 100, 100, 200, 150)
+        drag(e, 300, 300, 360, 340)
+        key(e, 9)
+        // 두 번째 상자의 왼쪽 변(300)을 첫 상자의 오른쪽 변(200) 가까이로
+        drag(e, 330, 300, 234, 250)
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minX, 200, "4pt 차이는 붙는다")
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minY, 250, "세로로는 붙을 곳이 없다")
+        // 손잡이를 피해 아래 변을 잡는다.
+        drag(e, 215, 290, 235, 290)
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minX, 220, "멀면 붙지 않는다")
+        // 끄면 붙지 않는다.
+        UserDefaults.standard.set(false, forKey: Snapper.enabledKey)
+        drag(e, 235, 290, 217, 290)
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minX, 202)
+    }
+
+    func testResizeAndRegionSnap() {
+        let e = editor(framed(), snapping: true)
+        key(e, 15)
+        drag(e, 100, 100, 200, 150)
+        drag(e, 300, 300, 360, 340)
+        // 오른쪽 아래 손잡이를 이미지 가운데(300) 근처로
+        drag(e, 360, 340, 355, 296)
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.maxY, 300)
+        key(e, 9)
+        key(e, 53)
+        drag(e, 20, 20, 80, 80)
+        drag(e, 50, 50, 167, 50) // 영역을 옮겨 오른쪽 변을 첫 상자의 오른쪽 변(200) 근처로
+        XCTAssertEqual(e.model.region?.maxX, 200)
+    }
+
     // MARK: 모양과 합성 순서
 
     func testSizeIsContinuous() {
@@ -1220,14 +1275,16 @@ final class InkoverTests: XCTestCase {
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
         let span = Span(CGPoint(x: 420, y: 380), CGPoint(x: 180, y: 250))
-        for content in [.number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -2, y: 1))),
+        for content in [.text("손글씨 Hand", at: span.end), .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -2, y: 1))),
                         .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -1.2, y: 1), stretchesPin: true)),
                         .number(42, at: span.end, tail: Annotation.Content.defaultTail), .ruler(Span(CGPoint(x: 100, y: 300), CGPoint(x: 400, y: 300))), .ruler(Span(CGPoint(x: 300, y: 300), CGPoint(x: 300, y: 310))),
                         .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),
                         .freehand([CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 380), CGPoint(x: 400, y: 220)])] as [Annotation.Content] {
-            for size in [0, 4] as [CGFloat] {
+            for (size, sketchy) in [(0, false), (4, false), (0, true), (4, true)] as [(CGFloat, Bool)] {
+                var style = Style(size: size)
+                style.isSketchy = sketchy
                 var state = EditState()
-                state.annotations = [Annotation(content, style: Style(size: size))]
+                state.annotations = [Annotation(content, style: style)]
                 let out = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.export(state)))
                 let box = state.annotations[0].paintBounds(scale: 1).insetBy(dx: -1.5, dy: -1.5)
                 var painted = 0
@@ -1568,6 +1625,17 @@ final class InkoverTests: XCTestCase {
         try snap(m, "lens.png")
         key(m, 53); key(m, 40)
         try snap(m, "backdrop.png")
+
+        let k = editor()
+        k.model.setStyle { $0.isSketchy = true }
+        key(k, 0); drag(k, 40, 60, 240, 140)
+        key(k, 15); drag(k, 300, 40, 500, 140)
+        key(k, 31); k.model.setStyle { $0.fill = .translucent }; drag(k, 300, 200, 500, 300)
+        key(k, 0); drag(k, 40, 300, 240, 220); drag(k, 140, 260, 160, 230)
+        key(k, 17); mouse(k, .leftMouseDown, 60, 350)
+        (k.window!.firstResponder as! NSTextView).insertText("Sketch 손그림", replacementRange: NSRange(location: NSNotFound, length: 0))
+        k.canvas.commitText()
+        try snap(k, "sketch.png")
     }
 
     // MARK: 내용에 맞춤

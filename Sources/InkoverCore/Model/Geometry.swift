@@ -116,3 +116,7 @@ extension Span {
         s.isVertical ? CGPoint(x: s.start.x, y: p.y) : CGPoint(x: p.x, y: s.start.y)
     }
 }
+
+extension CGPoint {
+    static func * (k: CGFloat, p: CGPoint) -> CGPoint { p * k }
+}

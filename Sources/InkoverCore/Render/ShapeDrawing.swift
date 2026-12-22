@@ -29,6 +29,8 @@ extension Renderer {
         // 둥근 끝이 틈을 선 굵기만큼 메우므로 틈을 더 넓게 둔다.
         if a.style.isDashed, a.kind.canDash { ctx.setLineDash(phase: 0, lengths: [width * 1.5, width * 2.5]) }
 
+        if a.style.isSketchy, a.kind.canSketch, a.kind != .text { return drawSketch(a, ctx) }
+
         switch a.content {
         case .line(let s):
             ctx.strokeLineSegments(between: [s.start, s.end])
@@ -115,6 +117,47 @@ extension Renderer {
         ctx.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let gray = ctx.data?.load(as: UInt8.self) else { return false }
         return gray < 128
+    }
+
+    /// 손그림 스타일. 채우기는 반듯하게 깔고 선만 흔든다.
+    private func drawSketch(_ a: Annotation, _ ctx: CGContext) {
+        var sketch = Sketch(seed: a.seed, amplitude: a.style.sketchAmplitude(scale: scale))
+        let path = CGMutablePath()
+        switch a.content {
+        case .line(let s):
+            sketch.line(s.start, s.end, into: path)
+        case .arrow(let s, let bend):
+            guard s.length > 0 else { return }
+            let curve = ArrowCurve(s, bend: bend)
+            if bend == 0 { sketch.line(s.start, s.end, into: path) } else { sketch.curve(s.start, curve.control, s.end, into: path) }
+            // 손으로 그린 화살촉은 채우지 않고 두 획으로 긋는다.
+            let size = a.style.arrowHead(length: s.length, scale: scale) * 1.1
+            let back = curve.point(curve.parameter(beforeEnd: min(size, s.length)))
+            let d = back - s.end, length = max(hypot(d.x, d.y), .ulpOfOne), u = d * (1 / length)
+            for angle in [-0.5, 0.5] as [CGFloat] {
+                let side = CGPoint(x: u.x * cos(angle) - u.y * sin(angle), y: u.x * sin(angle) + u.y * cos(angle))
+                sketch.line(s.end, s.end + side * size, into: path)
+            }
+        case .rectangle(let s):
+            fillShape(CGPath(rect: s.rect, transform: nil), a.style, ctx)
+            sketch.rectangle(s.rect, into: path)
+        case .ellipse(let s):
+            fillShape(CGPath(ellipseIn: s.rect, transform: nil), a.style, ctx)
+            sketch.ellipse(s.rect, into: path)
+        default:
+            return
+        }
+        ctx.addPath(path)
+        ctx.strokePath()
+    }
+
+    private func fillShape(_ path: CGPath, _ style: Style, _ ctx: CGContext) {
+        guard style.fill != .none else { return }
+        ctx.saveGState()
+        ctx.setFillColor(style.color.nsColor.withAlphaComponent(style.fill == .solid ? 1 : 0.25).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
     }
 
     /// 가린 결과를 확대해 보여 준다. 원본을 확대하면 가린 내용이 드러난다.

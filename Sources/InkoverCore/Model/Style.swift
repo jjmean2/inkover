@@ -12,6 +12,8 @@ public struct Style: Equatable {
     public var textOnly = false
     /// 자의 값을 포인트 대신 픽셀로 적는다.
     public var usesPixels = false
+    /// 손으로 그린 듯한 선과 글씨
+    public var isSketchy = false
 
     public enum Fill: CaseIterable {
         case none, translucent, solid
@@ -32,6 +34,7 @@ public struct Style: Equatable {
         if kind.canFill { fill = o.fill }
         if kind.canDash { isDashed = o.isDashed }
         if kind.canBeTextOnly { textOnly = o.textOnly }
+        if kind.canSketch { isSketchy = o.isSketchy }
         if kind == .ruler { usesPixels = o.usesPixels }
     }
 
@@ -52,8 +55,13 @@ public struct Style: Equatable {
     public func effectSize(scale: CGFloat) -> CGFloat { pick([5, 7, 10, 14, 20], scale) }
 
     public func font(scale: CGFloat) -> NSFont {
-        .systemFont(ofSize: fontSize(scale: scale), weight: .semibold)
+        // 한글처럼 이 글꼴에 없는 글자는 시스템 글꼴로 그려진다.
+        if isSketchy, let font = NSFont(name: "ChalkboardSE-Bold", size: fontSize(scale: scale)) { return font }
+        return .systemFont(ofSize: fontSize(scale: scale), weight: .semibold)
     }
+
+    /// 손그림 선이 흔들리는 폭
+    func sketchAmplitude(scale: CGFloat) -> CGFloat { max(lineWidth(scale: scale) * 0.7, 2.5 * scale) }
 
     /// 화살촉 길이. 짧은 화살표에서는 화살표 길이를 넘지 않는다.
     func arrowHead(length: CGFloat, scale: CGFloat) -> CGFloat {
