@@ -120,7 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if entries.isEmpty { menu.addItem(withTitle: "없음", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())
         menu.addItem(withTitle: "최근 작업 보관", action: #selector(toggleRecentWork(_:)), keyEquivalent: "")
-        if !entries.isEmpty { menu.addItem(withTitle: "모두 지우기", action: #selector(clearRecentWork(_:)), keyEquivalent: "") }
+        // 목록에 안 보이는 저장분이 있을 수 있으므로 늘 지울 수 있게 한다.
+        menu.addItem(withTitle: "모두 지우기", action: #selector(clearRecentWork(_:)), keyEquivalent: "")
     }
 
     @objc func openRecent(_ sender: NSMenuItem) {

@@ -1111,6 +1111,15 @@ final class InkoverTests: XCTestCase {
         XCTAssertNotEqual(state.annotations[0].duplicated().seed, state.annotations[0].seed)
     }
 
+    func testSketchyKoreanIsNotSerif() throws {
+        var style = Style()
+        style.isSketchy = true
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "손", attributes: [.font: style.font(scale: 1)]))
+        let run = try XCTUnwrap((CTLineGetGlyphRuns(line) as? [CTRun])?.first)
+        let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
+        XCTAssertNotEqual(CTFontCopyPostScriptName(font) as String, "AppleMyungjo")
+    }
+
     func testMovingSnapsToOtherAnnotations() {
         let e = editor(framed(), snapping: true)
         key(e, 15)
@@ -1196,19 +1205,37 @@ final class InkoverTests: XCTestCase {
         // 계속 고칠 수 있고, 병합 전으로 되돌리지는 못한다 (실행 취소 기록은 저장하지 않는다).
         XCTAssertEqual(r.model.state.annotations.count, 1)
         XCTAssertFalse(r.model.canUndo)
+        // 다시 열고 그대로 닫으면 저장하지 않고, 고쳐서 닫으면 원래 항목을 바꾼다.
+        RecentWork.save(r)
+        XCTAssertEqual(store.entries().count, 1)
+        let r2 = EditorWindowController(image: restored.image, title: restored.title, restoring: restored)
+        r2.model.edit { $0.annotations.removeAll() }
+        RecentWork.save(r2)
+        XCTAssertEqual(store.entries().count, 1)
+        XCTAssertEqual(store.load(store.entries()[0])?.state.annotations.count, 0)
+        // 아무것도 고치지 않은 창은 저장하지 않는다.
+        RecentWork.save(editor())
+        XCTAssertEqual(store.entries().count, 1)
     }
 
     func testRecentWorkKeepsOnlyNewestAndCanBeTurnedOff() throws {
         let store = temporaryStore(limit: 3)
         let renderer = Renderer(base: framed().image, scale: 1)
+        // 형식이 바뀌어 읽을 수 없게 된 저장분
+        let broken = store.directory.appendingPathComponent("broken")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: broken.appendingPathComponent("session.json"))
         for i in 0..<5 { try store.save(renderer, state: EditState(), title: "\(i)", date: Date(timeIntervalSince1970: Double(i))) }
         XCTAssertEqual(store.entries().map(\.title), ["4", "3", "2"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: broken.path), "읽을 수 없는 저장분도 지운다")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).count, 3)
         XCTAssertNotNil(NSImage(contentsOf: store.entries()[0].thumbnail))
         RecentWork.store = store
         addTeardownBlock { RecentWork.store = .standard; UserDefaults.standard.removeObject(forKey: RecentWork.enabledKey) }
         RecentWork.setEnabled(false)
         XCTAssertEqual(store.entries().count, 0, "끄면 지운다")
         let e = editor()
+        drag(e, 10, 10, 100, 100)
         RecentWork.save(e)
         XCTAssertEqual(store.entries().count, 0)
     }
@@ -1358,7 +1385,7 @@ final class InkoverTests: XCTestCase {
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
         let span = Span(CGPoint(x: 420, y: 380), CGPoint(x: 180, y: 250))
-        for content in [.text("손글씨 Hand", at: span.end), .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -2, y: 1))),
+        for content in [.text("손글씨 Hand", at: span.end), .number(7, at: span.start, tail: nil), .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -2, y: 1))),
                         .number(7, at: span.start, tail: Annotation.Tail(tip: CGPoint(x: -1.2, y: 1), stretchesPin: true)),
                         .number(42, at: span.end, tail: Annotation.Content.defaultTail), .ruler(Span(CGPoint(x: 100, y: 300), CGPoint(x: 400, y: 300))), .ruler(Span(CGPoint(x: 300, y: 300), CGPoint(x: 300, y: 310))),
                         .arrow(span, bend: 0), .arrow(span, bend: 0.4), .arrow(span, bend: -1), .line(span), .rectangle(span), .ellipse(span),

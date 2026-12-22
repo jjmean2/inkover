@@ -39,6 +39,8 @@ public struct SessionStore {
         public let assets: [UUID: CGImage]
         public let state: EditState
         public let title: String
+        /// 다시 연 항목
+        public let entry: Entry
     }
 
     // MARK: 저장
@@ -75,15 +77,15 @@ public struct SessionStore {
         return ctx.makeImage()
     }
 
-    /// 오래된 것부터 지워 `limit` 개만 남긴다.
-    private func prune() throws {
-        for entry in entries().dropFirst(limit) { try FileManager.default.removeItem(at: entry.url) }
-        // 기록을 쓰기 전에 멈춘 폴더도 지운다.
+    /// 오래된 것부터 지워 `limit` 개만 남긴다. 읽을 수 없는 폴더(쓰다 멈췄거나 형식이 바뀐 것)는 목록에 안 보이므로 함께 지운다.
+    func prune() throws {
+        let valid = entries()
+        let keep = Set(valid.prefix(limit).map(\.url.standardizedFileURL))
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        for folder in folders where !FileManager.default.fileExists(atPath: folder.appendingPathComponent("session.json").path) {
-            try? FileManager.default.removeItem(at: folder)
-        }
+        for folder in folders where !keep.contains(folder.standardizedFileURL) { try? FileManager.default.removeItem(at: folder) }
     }
+
+    public func remove(_ entry: Entry) { try? FileManager.default.removeItem(at: entry.url) }
 
     // MARK: 읽기
 
@@ -114,7 +116,7 @@ public struct SessionStore {
                   let data = try? Data(contentsOf: file), let image = LoadedImage(data: data) else { continue }
             assets[id] = image.image
         }
-        return Restored(image: LoadedImage(image: original.image, scale: record.scale), assets: assets, state: record.state, title: record.title)
+        return Restored(image: LoadedImage(image: original.image, scale: record.scale), assets: assets, state: record.state, title: record.title, entry: entry)
     }
 
     public func removeAll() throws {

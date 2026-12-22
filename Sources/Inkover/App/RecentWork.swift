@@ -10,9 +10,11 @@ enum RecentWork {
 
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 
+    /// 고친 것이 없으면 다시 열 것도 없으므로 저장하지 않는다. 최근 작업에서 연 창은 원래 항목을 바꿔 넣어 같은 작업이 겹치지 않게 한다.
     static func save(_ editor: EditorWindowController) {
-        guard isEnabled, !editor.isSaved else { return }
+        guard isEnabled, !editor.isSaved, editor.model.state != editor.initialState else { return }
         editor.isSaved = true
+        if let entry = editor.restoredFrom { store.remove(entry) }
         do {
             try store.save(editor.model.renderer, state: editor.model.state, title: editor.title)
         } catch {

@@ -47,8 +47,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     /// 최근 작업에 저장했는지. 앱을 끝낼 때 두 번 저장하지 않게 한다.
     var isSaved = false
 
+    /// 처음 열었을 때의 편집. 이것과 같으면 최근 작업에 저장하지 않는다.
+    let initialState: EditState
+    /// 최근 작업에서 열었으면 그 항목
+    let restoredFrom: SessionStore.Entry?
+
     init(image: LoadedImage, title: String, restoring restored: SessionStore.Restored? = nil) {
         self.title = title
+        initialState = restored?.state ?? EditState()
+        restoredFrom = restored?.entry
         model = EditorModel(image: image, restoring: restored)
         canvas = CanvasView(model: model)
 

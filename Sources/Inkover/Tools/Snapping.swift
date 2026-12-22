@@ -25,7 +25,9 @@ struct Snapper {
         }
         let image = model.renderer.sourceRect(for: model.state)
         var boxes = [image]
-        for a in model.state.annotations where !excluding.contains(a.id) {
+        // 잘려서 안 보이는 주석에는 붙지 않는다.
+        let visible = model.visibleRect
+        for a in model.state.annotations where !excluding.contains(a.id) && a.paintBounds(scale: model.scale).intersects(visible) {
             boxes.append(a.bounds(scale: model.scale))
         }
         xs = boxes.flatMap { [$0.minX, $0.midX, $0.maxX] }

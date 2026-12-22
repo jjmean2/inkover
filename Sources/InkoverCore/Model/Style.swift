@@ -55,9 +55,17 @@ public struct Style: Equatable, Codable {
     public func effectSize(scale: CGFloat) -> CGFloat { pick([5, 7, 10, 14, 20], scale) }
 
     public func font(scale: CGFloat) -> NSFont {
-        // 한글처럼 이 글꼴에 없는 글자는 시스템 글꼴로 그려진다.
-        if isSketchy, let font = NSFont(name: "ChalkboardSE-Bold", size: fontSize(scale: scale)) { return font }
+        if isSketchy, let font = Self.sketchFont(size: fontSize(scale: scale)) { return font }
         return .systemFont(ofSize: fontSize(scale: scale), weight: .semibold)
+    }
+
+    /// 영문은 Chalkboard SE 로 쓴다. 한글은 그대로 두면 명조체로 대체되므로, 내려받은 나눔손글씨 펜이 있으면 그것을, 없으면 고딕을 쓴다.
+    private static func sketchFont(size: CGFloat) -> NSFont? {
+        guard let latin = NSFont(name: "ChalkboardSE-Bold", size: size) else { return nil }
+        let korean = ["NanumPen", "AppleSDGothicNeo-Bold"].lazy.compactMap { NSFont(name: $0, size: size) }.first
+        guard let korean else { return latin }
+        let descriptor = latin.fontDescriptor.addingAttributes([.cascadeList: [korean.fontDescriptor]])
+        return NSFont(descriptor: descriptor, size: size) ?? latin
     }
 
     /// 손그림 선이 흔들리는 폭
