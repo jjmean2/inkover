@@ -1184,7 +1184,9 @@ final class InkoverTests: XCTestCase {
     func testRecentWorkReopensEditable() throws {
         let store = temporaryStore()
         RecentWork.store = store
-        addTeardownBlock { RecentWork.store = .standard }
+        XCTAssertFalse(RecentWork.isEnabled, "기본으로 꺼져 있다")
+        UserDefaults.standard.set(true, forKey: RecentWork.enabledKey)
+        addTeardownBlock { RecentWork.store = .standard; UserDefaults.standard.removeObject(forKey: RecentWork.enabledKey) }
         let e = editor()
         key(e, 11); drag(e, 20, 20, 200, 60)
         putRedImage(e); e.canvas.paste(nil)

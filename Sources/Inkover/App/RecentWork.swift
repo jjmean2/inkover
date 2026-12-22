@@ -8,7 +8,8 @@ enum RecentWork {
     /// 테스트는 다른 폴더를 쓴다.
     static var store = SessionStore.standard
 
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    /// 원본 스크린샷이 디스크에 남으므로 기본으로 끈다.
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
     /// 고친 것이 없으면 다시 열 것도 없으므로 저장하지 않는다. 최근 작업에서 연 창은 원래 항목을 바꿔 넣어 같은 작업이 겹치지 않게 한다.
     static func save(_ editor: EditorWindowController) {

@@ -50,6 +50,8 @@ enum CursorShape: Equatable {
         case .grabbing: return .closedHand
         case .copy: return .dragCopy
         case .resize(let x, let y):
+            // macOS 15 SDK(Xcode 16, Swift 6 컴파일러)보다 오래된 도구로 빌드해도 컴파일되게 한다.
+            #if compiler(>=6.0)
             if #available(macOS 15, *) {
                 let position: NSCursor.FrameResizePosition
                 switch (x, y) {
@@ -64,6 +66,7 @@ enum CursorShape: Equatable {
                 }
                 return .frameResize(position: position, directions: .all)
             }
+            #endif
             // macOS 14 까지는 대각선 모양이 없다.
             return y == 0 ? .resizeLeftRight : x == 0 ? .resizeUpDown : .crosshair
         }

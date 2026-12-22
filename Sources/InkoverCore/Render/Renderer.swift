@@ -63,7 +63,8 @@ public final class Renderer {
     final class Source {
         let image: CGImage
         let effects: PixelEffects
-        var backgrounds: [CGRect: CGColor] = [:]
+        /// CGRect 는 macOS 15 부터 Hashable 이라 문자열을 키로 쓴다.
+        var backgrounds: [String: CGColor] = [:]
         var inspected: (covers: [Annotation], area: CGRect, inspector: Inspector, image: CGImage)?
         var rect: CGRect { CGRect(x: 0, y: 0, width: image.width, height: image.height) }
 
@@ -138,7 +139,8 @@ public final class Renderer {
 
     /// 넓어진 부분을 채울 색. 보이는 이미지의 가장자리에서 가장 흔한 색이고, 뚜렷하지 않으면 흰색이다.
     private func background(around area: CGRect, of source: Source) -> CGColor {
-        if let color = source.backgrounds[area] { return color }
+        let key = "\(area)"
+        if let color = source.backgrounds[key] { return color }
         var color = NSColor.white.cgColor
         if !area.isEmpty, let image = source.image.cropping(to: area), let bitmap = Bitmap(image, colorSpace: colorSpace) {
             let (p, share) = bitmap.borderColor(PixelBox(CGRect(origin: .zero, size: area.size)))
@@ -148,7 +150,7 @@ public final class Renderer {
                 color = CGColor(colorSpace: colorSpace, components: parts + [alpha]) ?? color
             }
         }
-        source.backgrounds[area] = color
+        source.backgrounds[key] = color
         return color
     }
 
