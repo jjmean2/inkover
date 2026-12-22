@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// 이미지 둘레에 까는 배경. 길이는 포인트 단위다.
-public struct Backdrop: Equatable {
+public struct Backdrop: Equatable, Codable {
     public var fill = 0
     public var padding: CGFloat = 48
     public var cornerRadius: CGFloat = 12

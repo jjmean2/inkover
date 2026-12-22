@@ -1,7 +1,7 @@
 import AppKit
 
 /// 모든 주석이 함께 쓰는 모양
-public struct Style: Equatable {
+public struct Style: Equatable, Codable {
     public var color: InkColor
     /// 굵기·글자 크기·효과 세기를 함께 정하는 값. `sizes` 범위에서 연속으로 바뀐다.
     public var size: CGFloat
@@ -15,7 +15,7 @@ public struct Style: Equatable {
     /// 손으로 그린 듯한 선과 글씨
     public var isSketchy = false
 
-    public enum Fill: CaseIterable {
+    public enum Fill: CaseIterable, Codable {
         case none, translucent, solid
     }
 
@@ -77,7 +77,7 @@ public struct Style: Equatable {
 }
 
 /// sRGB 색
-public struct InkColor: Hashable {
+public struct InkColor: Hashable, Codable {
     public var red, green, blue, alpha: CGFloat
 
     public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1) {

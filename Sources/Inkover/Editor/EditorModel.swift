@@ -43,8 +43,14 @@ final class EditorModel: ObservableObject {
     /// 번호에 마지막으로 숫자를 친 때. 값이 안 바뀐 입력도 이어 치기로 본다.
     private var lastDigit: (id: Annotation.ID, time: Date)?
 
-    init(image: LoadedImage) {
+    /// `restoring` 이 있으면 저장해 둔 편집을 이어서 한다. 그때는 이미 다룬 것으로 보고 닫을 때 묻지 않는다.
+    init(image: LoadedImage, restoring restored: SessionStore.Restored? = nil) {
         renderer = Renderer(base: image.image, scale: image.scale)
+        if let restored {
+            for (id, asset) in restored.assets { _ = renderer.add(asset, id: id) }
+            state = restored.state
+            exported = restored.state
+        }
     }
 
     /// 주석이 넘친 만큼 넓어진 작업 영역

@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// 드래그로 정하는 두 점. 선은 시작과 끝, 상자는 마주 보는 두 꼭짓점이다.
-public struct Span: Equatable {
+public struct Span: Equatable, Codable {
     public var start: CGPoint
     public var end: CGPoint
 

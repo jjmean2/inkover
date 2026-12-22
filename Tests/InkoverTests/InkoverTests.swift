@@ -1,5 +1,6 @@
 import AppKit
 import InkoverCore
+import ImageIO
 import XCTest
 @testable import Inkover
 @testable import InkoverCore
@@ -1142,6 +1143,88 @@ final class InkoverTests: XCTestCase {
         drag(e, 20, 20, 80, 80)
         drag(e, 50, 50, 167, 50) // 영역을 옮겨 오른쪽 변을 첫 상자의 오른쪽 변(200) 근처로
         XCTAssertEqual(e.model.region?.maxX, 200)
+    }
+
+    // MARK: 최근 작업, GIF
+
+    private func temporaryStore(limit: Int = 5) -> SessionStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("inkover-test-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return SessionStore(directory: dir, limit: limit)
+    }
+
+    func testEveryAnnotationSurvivesSaving() throws {
+        var state = richState()
+        var style = Style(color: InkColor(red: 0.1, green: 0.2, blue: 0.3, alpha: 0.4), size: 2.5)
+        style.fill = .translucent; style.isDashed = true; style.textOnly = true; style.usesPixels = true; style.isSketchy = true
+        state.annotations += [
+            Annotation(.spotlight, Span(CGRect(x: 1, y: 2, width: 3, height: 4)), style: style),
+            Annotation(.magnifier(Lens(source: CGPoint(x: 5, y: 6), radius: 7, zoom: 3))),
+            Annotation(.image(UUID(), frame: CGRect(x: 1, y: 1, width: 9, height: 9), opacity: 0.5, turns: 3)),
+            Annotation(.number(9, at: .zero, tail: Annotation.Tail(tip: CGPoint(x: 4, y: 1), stretchesPin: true))),
+            Annotation(.erase, Span(.zero, CGPoint(x: 9, y: 9))), Annotation(.pixelate, Span(.zero, CGPoint(x: 9, y: 9))),
+            Annotation(.redact, Span(.zero, CGPoint(x: 9, y: 9))), Annotation(.highlight, Span(.zero, CGPoint(x: 9, y: 9))),
+            Annotation(.line, Span(.zero, CGPoint(x: 9, y: 9))), Annotation(.ellipse, Span(.zero, CGPoint(x: 9, y: 9))),
+        ]
+        state.turns = 3; state.base = UUID(); state.outputScale = 0.5; state.spotlightDim = 7; state.backdrop = Backdrop()
+        let decoded = try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(decoded, state)
+        XCTAssertEqual(Set(Annotation.Kind.allCases).subtracting(state.annotations.map(\.kind)), [], "모든 종류를 시험한다")
+    }
+
+    func testRecentWorkReopensEditable() throws {
+        let store = temporaryStore()
+        RecentWork.store = store
+        addTeardownBlock { RecentWork.store = .standard }
+        let e = editor()
+        key(e, 11); drag(e, 20, 20, 200, 60)
+        putRedImage(e); e.canvas.paste(nil)
+        e.canvas.rasterize(nil)
+        key(e, 0)
+        drag(e, 100, 300, 300, 350)
+        let before = try XCTUnwrap(e.model.exportImage()).image
+        RecentWork.save(e)
+        RecentWork.save(e)
+        XCTAssertEqual(store.entries().count, 1, "한 번만 저장한다")
+        let restored = try XCTUnwrap(store.load(store.entries()[0]))
+        XCTAssertEqual(restored.title, "test")
+        let r = EditorWindowController(image: restored.image, title: restored.title, restoring: restored)
+        XCTAssertFalse(r.model.hasUnexportedEdits, "다시 연 것은 닫을 때 묻지 않는다")
+        let after = try XCTUnwrap(r.model.exportImage()).image
+        XCTAssertEqual([after.width, after.height], [before.width, before.height])
+        for (x, y) in [(50, 50), (300, 700), (600, 400), (240, 620)] { XCTAssertEqual(pixel(after, x, y), pixel(before, x, y)) }
+        // 계속 고칠 수 있고, 병합 전으로 되돌리지는 못한다 (실행 취소 기록은 저장하지 않는다).
+        XCTAssertEqual(r.model.state.annotations.count, 1)
+        XCTAssertFalse(r.model.canUndo)
+    }
+
+    func testRecentWorkKeepsOnlyNewestAndCanBeTurnedOff() throws {
+        let store = temporaryStore(limit: 3)
+        let renderer = Renderer(base: framed().image, scale: 1)
+        for i in 0..<5 { try store.save(renderer, state: EditState(), title: "\(i)", date: Date(timeIntervalSince1970: Double(i))) }
+        XCTAssertEqual(store.entries().map(\.title), ["4", "3", "2"])
+        XCTAssertNotNil(NSImage(contentsOf: store.entries()[0].thumbnail))
+        RecentWork.store = store
+        addTeardownBlock { RecentWork.store = .standard; UserDefaults.standard.removeObject(forKey: RecentWork.enabledKey) }
+        RecentWork.setEnabled(false)
+        XCTAssertEqual(store.entries().count, 0, "끄면 지운다")
+        let e = editor()
+        RecentWork.save(e)
+        XCTAssertEqual(store.entries().count, 0)
+    }
+
+    func testBeforeAfterGIF() throws {
+        let e = editor(framed(scale: 2))
+        XCTAssertNil(e.model.renderer.beforeAfterGIF(e.model.state))
+        putRedImage(e); e.canvas.paste(nil); key(e, 23)
+        let data = try XCTUnwrap(e.model.renderer.beforeAfterGIF(e.model.state))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetCount(source), 2)
+        let first = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)), second = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 1, nil))
+        XCTAssertEqual([first.width, first.height], [600, 600])
+        XCTAssertEqual([second.width, second.height], [600, 600])
+        XCTAssertGreaterThan(pixel(first, 300, 300).greenComponent, 0.9, "얹기 전")
+        XCTAssertLessThan(pixel(second, 300, 300).greenComponent, 0.1, "얹은 뒤는 반투명이어도 불투명하게")
     }
 
     // MARK: 모양과 합성 순서

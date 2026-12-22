@@ -3,7 +3,8 @@ import Carbon.HIToolbox
 import InkoverCore
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private var editors: [EditorWindowController] = []
     private var statusItem: NSStatusItem?
     private var hotKey: HotKey?
@@ -59,8 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @discardableResult
-    private func open(_ image: LoadedImage, title: String) -> EditorWindowController {
-        let editor = EditorWindowController(image: image, title: title)
+    private func open(_ image: LoadedImage, title: String, restoring restored: SessionStore.Restored? = nil) -> EditorWindowController {
+        let editor = EditorWindowController(image: image, title: title, restoring: restored)
         editor.canvas.onOpenPasteboard = { [weak self] in self?.open(pasteboard: $0) }
         editor.canvas.onCopy = { [weak self, weak editor] in
             let count = NSPasteboard.general.changeCount
@@ -69,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         editor.onClose = { [weak self] closed in
             guard let self else { return }
+            RecentWork.save(closed)
             self.editors.removeAll { $0 === closed }
             if self.editors.isEmpty { NSApp.setActivationPolicy(.accessory) }
         }
@@ -97,13 +99,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        editors.forEach(RecentWork.save)
+    }
+
+    // MARK: 최근 작업
+
+    /// 메뉴를 열 때마다 목록을 새로 만든다.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.title == "최근 작업" else { return }
+        menu.removeAllItems()
+        let format = DateFormatter()
+        format.dateFormat = "M월 d일 HH:mm"
+        let entries = RecentWork.isEnabled ? RecentWork.store.entries() : []
+        for entry in entries {
+            let item = menu.addItem(withTitle: "\(entry.title) · \(format.string(from: entry.savedAt))", action: #selector(openRecent(_:)), keyEquivalent: "")
+            item.representedObject = entry.url
+            item.image = NSImage(contentsOf: entry.thumbnail)
+        }
+        if entries.isEmpty { menu.addItem(withTitle: "없음", action: nil, keyEquivalent: "") }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "최근 작업 보관", action: #selector(toggleRecentWork(_:)), keyEquivalent: "")
+        if !entries.isEmpty { menu.addItem(withTitle: "모두 지우기", action: #selector(clearRecentWork(_:)), keyEquivalent: "") }
+    }
+
+    @objc func openRecent(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let entry = RecentWork.store.entries().first(where: { $0.url == url }),
+              let restored = RecentWork.store.load(entry) else { return notify("최근 작업을 열 수 없습니다.", "") }
+        open(restored.image, title: restored.title, restoring: restored)
+    }
+
+    @objc func toggleRecentWork(_ sender: Any?) { RecentWork.setEnabled(!RecentWork.isEnabled) }
+
+    @objc func clearRecentWork(_ sender: Any?) { try? RecentWork.store.removeAll() }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         editors.forEach { $0.canvas.commitText() }
         guard editors.contains(where: { $0.model.hasUnexportedEdits }) else { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "복사하거나 저장하지 않은 주석이 있습니다."
-        alert.informativeText = "종료하면 주석이 사라집니다."
+        alert.informativeText = RecentWork.isEnabled ? "메뉴 막대의 최근 작업에서 다시 열 수 있습니다." : "종료하면 주석이 사라집니다."
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "버리고 종료").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
@@ -134,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLoginItem(_:)) { item.state = loginItem.isEnabled ? .on : .off }
+        if item.action == #selector(toggleRecentWork(_:)) { item.state = RecentWork.isEnabled ? .on : .off }
         if item.action == #selector(toggleSnapping(_:)) {
             item.state = UserDefaults.standard.object(forKey: Snapper.enabledKey) as? Bool ?? true ? .on : .off
         }
@@ -155,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menu.addItem(withTitle: "⌃⇧⌘A 는 다른 앱이 쓰고 있습니다", action: nil, keyEquivalent: "")
         }
         menu.addItem(withTitle: "파일 열기…", action: #selector(openDocument(_:)), keyEquivalent: "")
+        let recent = NSMenu(title: "최근 작업")
+        recent.delegate = self
+        menu.addItem(withTitle: "최근 작업", action: nil, keyEquivalent: "").submenu = recent
         menu.addItem(.separator())
         menu.addItem(withTitle: "로그인 시 자동 시작", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         menu.addItem(.separator())
@@ -186,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         submenu("파일", [
             item("열기…", #selector(openDocument(_:)), "o"),
             item("PNG 로 저장…", #selector(EditorWindowController.saveDocument(_:)), "s"),
+            item("전후 비교 GIF 로 저장…", #selector(EditorWindowController.saveBeforeAfterGIF(_:)), ""),
             .separator(),
             item("닫기", #selector(NSWindow.performClose(_:)), "w"),
         ])

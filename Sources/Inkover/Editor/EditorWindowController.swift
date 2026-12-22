@@ -43,8 +43,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     var pasteboardChangeCount: Int?
     var onClose: ((EditorWindowController) -> Void)?
 
-    init(image: LoadedImage, title: String) {
-        model = EditorModel(image: image)
+    let title: String
+    /// 최근 작업에 저장했는지. 앱을 끝낼 때 두 번 저장하지 않게 한다.
+    var isSaved = false
+
+    init(image: LoadedImage, title: String, restoring restored: SessionStore.Restored? = nil) {
+        self.title = title
+        model = EditorModel(image: image, restoring: restored)
         canvas = CanvasView(model: model)
 
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
@@ -70,6 +75,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             crop: { [weak self] in self?.canvas.cropToRegion() },
             fit: { [weak self] in self?.canvas.fitToContent() },
             save: { [weak self] in self?.saveDocument(nil) },
+            saveGIF: { [weak self] in self?.saveBeforeAfterGIF(nil) },
             copy: { [weak self] in self?.canvas.copy(nil) }))
         toolbar.sizingOptions = []
         toolbar.frame = NSRect(x: 0, y: size.height - Self.toolbarHeight, width: size.width, height: Self.toolbarHeight)
@@ -102,6 +108,21 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// 얹은 이미지를 얹기 전과 뒤로 번갈아 보여 주는 GIF 로 저장한다.
+    @objc func saveBeforeAfterGIF(_ sender: Any?) {
+        canvas.commitText()
+        guard let window, let data = model.renderer.beforeAfterGIF(model.state) else {
+            return model.show("⌘V 로 이미지를 얹으면 얹기 전과 뒤를 비교하는 GIF 를 만들 수 있습니다")
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.gif]
+        panel.nameFieldStringValue = "전후 비교.gif"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try data.write(to: url) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+
     @objc func saveDocument(_ sender: Any?) {
         canvas.commitText()
         guard let window, let data = model.exportImage()?.pngData else { return NSSound.beep() }
@@ -127,7 +148,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         guard model.hasUnexportedEdits else { return true }
         let alert = NSAlert()
         alert.messageText = "복사하거나 저장하지 않은 주석이 있습니다."
-        alert.informativeText = "창을 닫으면 주석이 사라집니다."
+        alert.informativeText = RecentWork.isEnabled ? "메뉴 막대의 최근 작업에서 다시 열 수 있습니다." : "창을 닫으면 주석이 사라집니다."
         alert.addButton(withTitle: "복사하고 닫기")
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "버리기").hasDestructiveAction = true

@@ -30,10 +30,19 @@ public final class Renderer {
     }
 
     /// 편집 상태가 ID 로 가리킬 이미지를 맡긴다. 실행 취소로 돌아갈 수 있도록 지우지 않는다.
-    public func add(_ image: CGImage) -> UUID {
-        let id = UUID()
+    public func add(_ image: CGImage, id: UUID = UUID()) -> UUID {
         assets[id] = image
         return id
+    }
+
+    /// 처음 연 이미지 (돌리기 전)
+    public var originalImage: CGImage { original }
+
+    /// 편집 상태가 가리키는 이미지들
+    public func assets(for state: EditState) -> [UUID: CGImage] {
+        var ids = Set(state.base.map { [$0] } ?? [])
+        for a in state.annotations { if case .image(let id, _, _, _) = a.content { ids.insert(id) } }
+        return assets.filter { ids.contains($0.key) }
     }
 
     public func asset(_ id: UUID) -> CGImage? { assets[id] }
@@ -76,7 +85,7 @@ public final class Renderer {
         return render(plain, area: canvasRect(for: plain), outputScale: 1)
     }
 
-    private func render(_ state: EditState, area: CGRect, outputScale: CGFloat) -> CGImage? {
+    func render(_ state: EditState, area: CGRect, outputScale: CGFloat) -> CGImage? {
         let width = Int((area.width * outputScale).rounded()), height = Int((area.height * outputScale).rounded())
         guard width > 0, height > 0, let ctx = CGContext(data: nil, width: width, height: height,
                                                          bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,

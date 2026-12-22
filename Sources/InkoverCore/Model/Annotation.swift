@@ -1,9 +1,9 @@
 import AppKit
 
 /// 이미지에 얹는 주석 하나. 모든 좌표는 원본 이미지의 픽셀 단위이고 원점은 왼쪽 위다.
-public struct Annotation: Identifiable, Equatable {
+public struct Annotation: Identifiable, Equatable, Codable {
     /// 종류마다 다른 내용
-    public enum Content: Equatable {
+    public enum Content: Equatable, Codable {
         /// `bend` 는 휜 정도. 가운데가 옆으로 밀려난 거리 / 길이
         case arrow(Span, bend: CGFloat)
         case line(Span)
@@ -167,7 +167,7 @@ public struct Annotation: Identifiable, Equatable {
 
     /// 번호가 가리키는 끝. 좌표는 번호 중심에서 떨어진 거리를 원의 반지름으로 나눈 값이라 크기를 바꿔도 모양이 유지된다.
     /// 가까우면 고정 크기의 핀만, 멀면 핀 끝에서 지시선을 이어 점으로 끝낸다. `stretchesPin` 이면 핀을 끝까지 늘인다.
-    public struct Tail: Equatable {
+    public struct Tail: Equatable, Codable {
         public var tip: CGPoint
         public var stretchesPin = false
 
@@ -553,7 +553,7 @@ struct ArrowShape {
 }
 
 /// 돋보기. `source` 둘레 `radius` 안을 `zoom` 배로 키워 `target` 에 보여 준다.
-public struct Lens: Equatable {
+public struct Lens: Equatable, Codable {
     public var source: CGPoint
     public var radius: CGFloat
     public var target: CGPoint

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 실행 취소의 단위가 되는 편집 상태
-public struct EditState: Equatable {
+public struct EditState: Equatable, Codable {
     public var annotations: [Annotation] = []
     public var crop: CGRect?
     /// 원본 이미지. nil 이면 처음 연 이미지다. 병합하면 바뀌고 실행 취소로 돌아온다.

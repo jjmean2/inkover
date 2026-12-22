@@ -10,6 +10,7 @@ struct ToolbarView: View {
     let crop: () -> Void
     let fit: () -> Void
     let save: () -> Void
+    let saveGIF: () -> Void
     let copy: () -> Void
 
     var body: some View {
@@ -22,6 +23,9 @@ struct ToolbarView: View {
                 }
                 if model.canFit {
                     Button("맞춤", action: fit).buttonStyle(.bordered).help("영역을 내용에 맞추기 (\(model.region == nil ? "F" : "A"))")
+                }
+                if model.state.annotations.contains(where: { $0.kind == .image }) {
+                    Button("GIF", action: saveGIF).buttonStyle(.bordered).help("얹은 이미지를 얹기 전과 뒤로 번갈아 보여 주는 GIF 로 저장")
                 }
                 sizeMenu
                 Button("저장", action: save).buttonStyle(.bordered).help("PNG 로 저장 (⌘S)")
