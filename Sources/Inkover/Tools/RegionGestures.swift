@@ -72,17 +72,32 @@ final class EditRegionGesture: Gesture {
 
 /// 자르기·가리기에 쓸 영역 고르기
 final class RegionGesture: Gesture {
+    private(set) var guides: [SnapGuide] = []
+    private let snapper: Snapper
     private let model: EditorModel
     private let from: CGPoint
 
-    init(_ model: EditorModel, from p: CGPoint) {
+    init(_ model: EditorModel, from p: CGPoint, snapReach: CGFloat = 0) {
         self.model = model
+        snapper = Snapper(model, excluding: [], threshold: snapReach)
         let r = model.visibleRect
-        from = CGPoint(x: min(max(p.x, r.minX), r.maxX), y: min(max(p.y, r.minY), r.maxY))
+        let start = snapper.snap(point: p)
+        from = CGPoint(x: min(max(start.point.x, r.minX), r.maxX), y: min(max(start.point.y, r.minY), r.maxY))
+        guides = start.guides
     }
 
     func drag(to p: Pointer) {
-        let to = p.shift ? constrain(p.point, from: from, kind: .rectangle) : p.point
+        var to = p.point
+        if p.shift {
+            to = constrain(to, from: from, kind: .rectangle)
+            guides = []
+        } else {
+            let snap = snapper.snap(point: to)
+            to = snap.point
+            guides = snap.guides
+        }
         if !model.setRegion(Span(from, to).rect) { model.region = nil }
     }
+
+    func end() { guides = [] }
 }

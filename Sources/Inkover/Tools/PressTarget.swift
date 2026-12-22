@@ -79,7 +79,7 @@ func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
         return MarqueeGesture(model, from: p.point)
     case .newRegion:
         model.selection = []
-        return RegionGesture(model, from: p.point)
+        return RegionGesture(model, from: p.point, snapReach: reach)
     case .draw(let kind):
         return startDrawing(kind, p, in: host)
     }

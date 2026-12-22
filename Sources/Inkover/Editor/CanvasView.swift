@@ -212,15 +212,23 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         text.draw(at: CGPoint(x: box.minX + pad + side, y: box.minY + pad / 2))
     }
 
+    /// 지금 붙어 있는 정렬선 (테스트용)
+    var currentGuides: [SnapGuide]? { gesture?.guides }
+
     /// 끄는 동안 붙은 정렬선을 작업 영역 끝까지 긋는다.
     private func drawGuides(_ ctx: CGContext) {
         guard let guides = gesture?.guides, !guides.isEmpty else { return }
         let area = model.displayRect
-        ctx.setStrokeColor(NSColor.systemPink.cgColor)
-        ctx.setLineWidth(screenLength(1))
         for g in guides {
-            ctx.strokeLineSegments(between: g.vertical ? [CGPoint(x: g.position, y: area.minY), CGPoint(x: g.position, y: area.maxY)]
-                                                       : [CGPoint(x: area.minX, y: g.position), CGPoint(x: area.maxX, y: g.position)])
+            let line = g.vertical ? [CGPoint(x: g.position, y: area.minY), CGPoint(x: g.position, y: area.maxY)]
+                                  : [CGPoint(x: area.minX, y: g.position), CGPoint(x: area.maxX, y: g.position)]
+            // 어떤 배경에서도 보이게 반투명 흰 테두리를 먼저 깐다. 테두리는 분홍, 가운데는 청록이다.
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.6).cgColor)
+            ctx.setLineWidth(screenLength(3.5))
+            ctx.strokeLineSegments(between: line)
+            ctx.setStrokeColor((g.isCenter ? NSColor.systemTeal : NSColor.systemPink).cgColor)
+            ctx.setLineWidth(screenLength(1.5))
+            ctx.strokeLineSegments(between: line)
         }
     }
 

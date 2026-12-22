@@ -1139,6 +1139,63 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.annotations[1].span?.rect.minX, 202)
     }
 
+    func testDrawingSnapsStartAndEnd() throws {
+        let e = editor(framed(), snapping: true)
+        key(e, 15)
+        drag(e, 100, 100, 200, 150)
+        // 새 사각형의 시작을 첫 상자의 오른쪽 아래 모서리 근처에서, 끝을 이미지 가운데 근처에서
+        // 선택한 상자의 손잡이를 잡지 않도록 선택을 푼다.
+        key(e, 53)
+        let canvas = e.canvas
+        mouse(e, .leftMouseDown, 204, 153)
+        mouse(e, .leftMouseDragged, 297, 304)
+        let guides = try XCTUnwrap(canvas.currentGuides)
+        XCTAssertEqual(Set(guides.map(\.isCenter)), [true], "이미지 가운데는 가운데 선")
+        mouse(e, .leftMouseUp, 297, 304)
+        XCTAssertEqual(e.model.state.annotations[1].span, Span(CGPoint(x: 200, y: 150), CGPoint(x: 300, y: 300)))
+        // 화살표의 시작과 끝도 붙는다. 대상: 첫 상자의 왼쪽 변(100), 이미지 아래 끝(600), 첫 상자의 오른쪽 아래(200, 150)
+        key(e, 53)
+        key(e, 0)
+        drag(e, 103, 597, 198, 146)
+        XCTAssertEqual(e.model.state.annotations[2].span, Span(CGPoint(x: 100, y: 600), CGPoint(x: 200, y: 150)))
+        // 손잡이로 끝을 옮길 때도 붙는다. 이미지 가운데(300)와 둘째 상자의 아래(300)
+        drag(e, 200, 150, 303, 297)
+        XCTAssertEqual(e.model.state.annotations[2].span?.end, CGPoint(x: 300, y: 300))
+        // ⇧ 로 각도를 맞추는 중에는 붙이지 않는다.
+        drag(e, 300, 300, 103, 450, flags: .shift)
+        let end = try XCTUnwrap(e.model.state.annotations[2].span?.end)
+        XCTAssertEqual(end.x, 100, accuracy: 0.5, "세로선")
+        XCTAssertNotEqual(end.y, 450, "세로 끝은 마우스와 다르게 각도를 따라 정해진다")
+    }
+
+    func testSnapshotGuides() throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
+        let e = editor(framed(scale: 2), snapping: true)
+        key(e, 15)
+        drag(e, 40, 40, 100, 80)
+        key(e, 53)
+        // 가운데(150)와 첫 상자의 오른쪽 변(100)에 붙인 채 멈춘다.
+        mouse(e, .leftMouseDown, 152, 60)
+        mouse(e, .leftMouseDragged, 102, 148)
+        settle()
+        let view = e.window!.contentView!
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("guides.png"))
+        mouse(e, .leftMouseUp, 102, 148)
+    }
+
+    func testRegionCreationSnaps() {
+        let e = editor(framed(), snapping: true)
+        key(e, 15)
+        drag(e, 100, 100, 200, 150)
+        key(e, 9)
+        key(e, 53)
+        // 이미지 왼쪽 위(0, 0) 근처에서 첫 상자의 오른쪽 아래(200, 150) 근처까지
+        drag(e, 4, 3, 197, 153)
+        XCTAssertEqual(e.model.region, CGRect(x: 0, y: 0, width: 200, height: 150))
+    }
+
     func testResizeAndRegionSnap() {
         let e = editor(framed(), snapping: true)
         key(e, 15)

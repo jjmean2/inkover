@@ -91,10 +91,18 @@ final class HandleGesture: Gesture {
             q = constrain(q, from: anchor, kind: handle.role == .tail ? .line : original.kind, ratio: ratio)
         }
         // 상자의 변과 모서리는 다른 주석에 붙인다. 비율을 지키는 중에는 붙이면 비율이 깨지므로 붙이지 않는다.
-        if case .box(let x, let y) = handle.role, !(keepsRatio && handle.anchor != nil), original.kind != .text {
+        switch handle.role {
+        case .box(let x, let y) where !(keepsRatio && handle.anchor != nil) && original.kind != .text:
             let snap = snapper.snap(point: q, x: x != nil, y: y != nil)
             q = snap.point
             guides = snap.guides
+        case .start where !keepsRatio, .end where !keepsRatio:
+            // 화살표와 선의 끝도 붙는다. 자는 방향이 정해져 있어 그 방향으로만 움직인다.
+            let snap = snapper.snap(point: q)
+            q = snap.point
+            guides = snap.guides
+        default:
+            guides = []
         }
         var a = original
         a.moveHandle(handle.role, to: q, scale: model.scale, free: p.option)

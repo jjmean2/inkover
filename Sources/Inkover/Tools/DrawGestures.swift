@@ -5,6 +5,15 @@ import InkoverCore
 func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -> Gesture? {
     let model = host.model, old = model.state
     model.region = nil
+    // 그리기 시작하는 점도 다른 주석에 붙는다. 글자와 자는 붙이지 않는다.
+    let snapper = Snapper(model, excluding: [], threshold: host.screenLength(6))
+    var p = p
+    var guides: [SnapGuide] = []
+    if kind != .text, kind != .ruler, kind != .freehand {
+        let snap = snapper.snap(point: p.point)
+        p.point = snap.point
+        guides = snap.guides
+    }
     switch kind {
     case .text:
         // 누른 곳이 첫 줄의 가운데쯤 오게 한다.
@@ -18,7 +27,7 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
         let a = Annotation(.number(model.nextNumber, at: p.point, tail: model.nextTail), style: model.style)
         model.updateLive { $0.annotations.append(a) }
         model.selection = [a.id]
-        return MoveGesture(model, from: p.point, undoingTo: old)
+        return MoveGesture(model, from: p.point, undoingTo: old, snapReach: host.screenLength(6))
     case .ruler:
         return RulerGesture(model, from: p.point)
     case .freehand:
@@ -26,12 +35,14 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
     case .image:
         return nil // 붙여넣어 만든다.
     case .arrow, .line, .rectangle, .ellipse, .highlight, .spotlight, .magnifier, .redact, .erase, .pixelate, .blur:
-        return CreateGesture(model, kind, from: p.point)
+        return CreateGesture(model, kind, from: p.point, snapper: snapper, guides: guides)
     }
 }
 
 /// 끌어서 새 주석 그리기
 final class CreateGesture: Gesture {
+    private(set) var guides: [SnapGuide]
+    private let snapper: Snapper
     private let model: EditorModel
     private let old: EditState
     private let id: Annotation.ID
@@ -39,8 +50,10 @@ final class CreateGesture: Gesture {
     private let kind: Annotation.Kind
     private var span: Span
 
-    init(_ model: EditorModel, _ kind: Annotation.Kind, from p: CGPoint) {
+    init(_ model: EditorModel, _ kind: Annotation.Kind, from p: CGPoint, snapper: Snapper, guides: [SnapGuide] = []) {
         self.model = model
+        self.snapper = snapper
+        self.guides = guides
         old = model.state
         from = p
         self.kind = kind
@@ -52,12 +65,23 @@ final class CreateGesture: Gesture {
     }
 
     func drag(to p: Pointer) {
-        let to = p.shift ? constrain(p.point, from: from, kind: kind) : p.point
+        var to = p.point
+        if p.shift {
+            // 맞춘 정사각형이나 각도가 깨지지 않게 붙이지 않는다.
+            to = constrain(to, from: from, kind: kind)
+            guides = []
+        } else if kind != .magnifier {
+            // 돋보기는 끌어서 반지름을 정하므로 끝점을 붙이지 않는다.
+            let snap = snapper.snap(point: to)
+            to = snap.point
+            guides = snap.guides
+        }
         span = Span(from, to)
         model.update(id) { $0.content = Annotation.Content(kind, Span(from, to)) }
     }
 
     func end() {
+        guides = []
         // 실수로 누른 정도의 크기는 버린다. 돋보기는 반지름을 끈다.
         let size = kind.isLine || kind == .magnifier ? span.length : min(span.rect.width, span.rect.height)
         if size < 3 * model.scale {
