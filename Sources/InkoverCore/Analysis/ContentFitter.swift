@@ -1,90 +1,148 @@
 import CoreGraphics
 
+/// 대충 잡은 영역을 그 안의 경계에 맞춘다. 결과는 언제나 처음 영역 안쪽이다.
+///
+/// 네 변을 각각 안쪽으로 옮긴다.
+/// - 한 가지 색인 줄(여백)은 걷어 낸다. 가는 선(테두리) 하나는 지나가지만, 넓은 단색 면 다음에 다른 색 면이 오면 그 경계에서 멈춘다.
+/// - 한 가지 색이 아닌 줄(글자, 그림)을 만나면 멈춘다.
+/// - 첫 줄부터 한 가지 색이 아니면(사진 배경 위의 창 등), 바깥 1/3 안에서 길고 곧은 경계를 찾아 거기로 간다.
+/// 다시 맞춰 달라졌으면 그 결과를 쓴다. 그대로면 여백 없이, 그래도 그대로면 내용 너머의 다음 경계선으로 간다.
 enum ContentFitter {
-    /// 대충 잡은 영역을 내용의 경계에 맞춘다. 테두리에서 가장 흔한 색을 배경으로 본다.
-    /// 테두리가 내용을 가로지르면 내용이 끝나는 곳까지 조금 넓히고, 그다음 빈 배경을 걷어 낸다.
-    /// 결과에는 `padding` 만큼 여백을 두되, 옆 내용에 닿지 않게 `minimum` 까지 줄인다.
+    /// 같은 색으로 보는 차이. 스크린샷은 압축 손실이 없어 연한 회색 배경과 흰 카드처럼 미묘한 차이도 구분한다.
+    static let tolerance = 3
+
+    enum Step: CaseIterable {
+        /// 여백을 걷어 내고 내용이나 경계에서 멈춘다.
+        case trim
+        /// 여백을 두지 않는다.
+        case tight
+        /// 내용 너머의 다음 경계선으로 간다.
+        case nextLine
+    }
+
+    /// 글자처럼 흩어진 내용에서 멈췄을 때 `padding` 만큼 여백을 둔다. `padsBoxEdges` 면 카드 같은 상자의 변에서도 둔다.
+    /// 걷어 낸 만큼까지만 두므로 처음 영역을 넘지 않는다.
     static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
-                    padding: CGFloat, minimum: CGFloat) -> CGRect? {
-        let imageRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let start = rect.integral.intersection(imageRect)
-        guard !start.isEmpty else { return nil }
-        let reachX = max(start.width * 0.25, 40 * scale), reachY = max(start.height * 0.25, 40 * scale)
-        let search = start.insetBy(dx: -reachX, dy: -reachY).integral.intersection(imageRect)
-        guard let cropped = image.cropping(to: search), let bitmap = Bitmap(cropped, colorSpace: colorSpace) else { return nil }
-
-        let original = PixelBox(start.offsetBy(dx: -search.minX, dy: -search.minY))
-        var box = original
-        let (background, share) = bitmap.borderColor(box)
-        // 사진처럼 배경이라 할 색이 없으면 맞추지 않는다.
-        guard share >= 0.3 else { return nil }
-        func isContent(_ x: Int, _ y: Int) -> Bool { !bitmap[x, y].isSimilar(to: background) }
-        func row(_ y: Int) -> Bool { (box.left..<box.right).contains { isContent($0, y) } }
-        func column(_ x: Int) -> Bool { (box.top..<box.bottom).contains { isContent(x, $0) } }
-
-        // 넓히기. 글자 사이 같은 좁은 틈은 내용의 끝으로 보지 않는다.
-        // 줄 간격은 단어 간격보다 좁을 수 있어 세로는 더 작은 틈에서 멈춘다.
-        // 끝까지 가도 내용이 안 끝나는 쪽은 원래 자리로 되돌린다. 이미지 끝에 닿은 것은 끝으로 본다.
-        struct Side {
-            let gap: Int
-            let canRevert: Bool
-            var blank = 0
-            var growing = true
-        }
-        func grow(_ side: inout Side, atLimit: Bool, revert: () -> Void, step: () -> Void, isBlank: () -> Bool) {
-            guard side.growing else { return }
-            if side.blank >= side.gap {
-                side.growing = false
-            } else if atLimit {
-                side.growing = false
-                if side.canRevert { revert() }
-            } else {
-                step()
-                side.blank = isBlank() ? side.blank + 1 : 0
+                    padding: CGFloat, padsBoxEdges: Bool = false) -> CGRect? {
+        for step in Step.allCases {
+            if let r = fit(rect, in: image, colorSpace: colorSpace, scale: scale, padding: padding, padsBoxEdges: padsBoxEdges, step: step) {
+                return r
             }
         }
-        let gapX = max(Int(3 * scale), 2), gapY = max(Int(scale), 1)
-        var left = Side(gap: gapX, canRevert: search.minX > 0)
-        var right = Side(gap: gapX, canRevert: search.maxX < imageRect.maxX)
-        var top = Side(gap: gapY, canRevert: search.minY > 0)
-        var bottom = Side(gap: gapY, canRevert: search.maxY < imageRect.maxY)
-        // 잡은 영역의 가장자리 안쪽이 이미 비어 있으면 그만큼 세어 둔다.
-        left.blank = (box.left..<min(box.left + gapX, box.right)).prefix { !column($0) }.count
-        right.blank = (max(box.right - gapX, box.left)..<box.right).reversed().prefix { !column($0) }.count
-        top.blank = (box.top..<min(box.top + gapY, box.bottom)).prefix { !row($0) }.count
-        bottom.blank = (max(box.bottom - gapY, box.top)..<box.bottom).reversed().prefix { !row($0) }.count
-        while left.growing || top.growing || right.growing || bottom.growing {
-            grow(&left, atLimit: box.left == 0, revert: { box.left = original.left },
-                 step: { box.left -= 1 }, isBlank: { !column(box.left) })
-            grow(&right, atLimit: box.right == bitmap.width, revert: { box.right = original.right },
-                 step: { box.right += 1 }, isBlank: { !column(box.right - 1) })
-            grow(&top, atLimit: box.top == 0, revert: { box.top = original.top },
-                 step: { box.top -= 1 }, isBlank: { !row(box.top) })
-            grow(&bottom, atLimit: box.bottom == bitmap.height, revert: { box.bottom = original.bottom },
-                 step: { box.bottom += 1 }, isBlank: { !row(box.bottom - 1) })
+        return nil
+    }
+
+    static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
+                    padding: CGFloat, padsBoxEdges: Bool, step: Step) -> CGRect? {
+        let imageRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let start = rect.integral.intersection(imageRect)
+        guard !start.isNull, start.width >= 2, start.height >= 2,
+              let cropped = image.cropping(to: start), let bitmap = Bitmap(cropped, colorSpace: colorSpace) else { return nil }
+        let w = bitmap.width, h = bitmap.height
+        let rows = Lines(count: h, length: w) { bitmap[$1, $0] }
+        let columns = Lines(count: w, length: h) { bitmap[$0, $1] }
+        let options = Options(scale: scale, padding: step == .trim ? Int(padding.rounded()) : 0, padsBoxEdges: padsBoxEdges, step: step)
+        let top = rows.stop(from: 0, inward: 1, options), bottom = rows.stop(from: h - 1, inward: -1, options)
+        let left = columns.stop(from: 0, inward: 1, options), right = columns.stop(from: w - 1, inward: -1, options)
+        let x0 = left, x1 = w - 1 - right, y0 = top, y1 = h - 1 - bottom
+        // 내용이 없으면(전부 한 가지 색) 맞출 것이 없다.
+        guard x0 < x1, y0 < y1 else { return nil }
+        let result = CGRect(x: start.minX + CGFloat(x0), y: start.minY + CGFloat(y0), width: CGFloat(x1 - x0 + 1), height: CGFloat(y1 - y0 + 1))
+        return result == start ? nil : result
+    }
+
+    struct Options {
+        /// 지나갈 수 있는 테두리의 두께
+        let thinLine: Int
+        /// 줄의 양 끝에 걸친 둥근 모서리나 세로 테두리는 무시한다.
+        let endAllowance: Int
+        let padding: Int
+        let padsBoxEdges: Bool
+        let step: Step
+
+        init(scale: CGFloat, padding: Int, padsBoxEdges: Bool, step: Step) {
+            self.padsBoxEdges = padsBoxEdges
+            self.step = step
+            thinLine = max(Int((3 * scale).rounded()), 2)
+            endAllowance = max(Int((14 * scale).rounded()), 4)
+            self.padding = padding
+        }
+    }
+
+    /// 가로줄들(또는 세로줄들). `pixel(i, t)` 는 i 번째 줄의 t 번째 픽셀이다.
+    struct Lines {
+        let count: Int
+        let length: Int
+        let pixel: (Int, Int) -> Bitmap.Pixel
+
+        /// 줄이 한 가지 색인지와 그 색. 양 끝에서 이어진 다른 색(둥근 모서리, 세로 테두리)은 짧으면 무시한다.
+        func uniform(_ i: Int, _ options: Options) -> Bitmap.Pixel? {
+            let color = pixel(i, length / 2)
+            let allowance = min(options.endAllowance, length / 10)
+            var low = 0, high = length - 1
+            while low < allowance, !pixel(i, low).isSimilar(to: color, tolerance: ContentFitter.tolerance) { low += 1 }
+            while length - 1 - high < allowance, !pixel(i, high).isSimilar(to: color, tolerance: ContentFitter.tolerance) { high -= 1 }
+            guard low <= high else { return nil }
+            for t in low...high where !pixel(i, t).isSimilar(to: color, tolerance: ContentFitter.tolerance) { return nil }
+            return color
         }
 
-        // 줄이기
-        while box.top < box.bottom, !row(box.top) { box.top += 1 }
-        guard box.top < box.bottom else { return nil }
-        while !row(box.bottom - 1) { box.bottom -= 1 }
-        while !column(box.left) { box.left += 1 }
-        while !column(box.right - 1) { box.right -= 1 }
-
-        // 여백. 바깥쪽 빈 줄을 세어 옆 내용까지의 거리를 넘지 않게 한다.
-        let fitted = box
-        let wanted = Int(padding.rounded(.up))
-        func room(_ available: Int, _ isBlank: (Int) -> Bool) -> CGFloat {
-            let blank = (0..<min(wanted, available)).prefix(while: isBlank).count
-            // 이미지 끝까지 비어 있으면 막을 내용이 없다.
-            return blank == available ? padding : min(max(CGFloat(blank), minimum), padding)
+        /// 같은 색이 가장 길게 이어진 길이. `excluding` 과 비슷한 색(걷어 낸 배경)은 세지 않는다.
+        func longestRun(_ i: Int, excluding background: Bitmap.Pixel? = nil) -> Int {
+            var best = 0, run = 0
+            var color = pixel(i, 0)
+            for t in 0..<length {
+                let p = pixel(i, t)
+                if let background, p.isSimilar(to: background, tolerance: ContentFitter.tolerance) {
+                    run = 0
+                    continue
+                }
+                if run > 0, p.isSimilar(to: color, tolerance: ContentFitter.tolerance) { run += 1 } else { color = p; run = 1 }
+                best = max(best, run)
+            }
+            return best
         }
-        let l = room(fitted.left) { !column(fitted.left - 1 - $0) }
-        let r = room(bitmap.width - fitted.right) { !column(fitted.right + $0) }
-        let t = room(fitted.top) { !row(fitted.top - 1 - $0) }
-        let b = room(bitmap.height - fitted.bottom) { !row(fitted.bottom + $0) }
-        let result = fitted.rect
-        return CGRect(x: result.minX - l + search.minX, y: result.minY - t + search.minY,
-                      width: result.width + l + r, height: result.height + t + b)
+
+        /// 바깥 끝 `from` 에서 안쪽(`inward` = ±1)으로 옮길 거리
+        func stop(from edge: Int, inward: Int, _ options: Options) -> Int {
+            var i = edge, steps = 0
+            if options.step == .nextLine { return lineJump(from: edge, inward: inward, options) }
+            guard let first = uniform(i, options) else { return lineJump(from: edge, inward: inward, options) }
+            var color = first, run = 0
+            while (0..<count).contains(i) {
+                guard let c = uniform(i, options) else { break }
+                if !c.isSimilar(to: color, tolerance: ContentFitter.tolerance) {
+                    // 넓은 단색 면 다음의 다른 색 면은 카드나 패널이므로 그 경계에서 멈춘다.
+                    if run > options.thinLine { return steps }
+                    color = c
+                    run = 0
+                }
+                run += 1
+                steps += 1
+                i += inward
+            }
+            guard (0..<count).contains(i) else { return steps }
+            // 글자처럼 흩어진 내용이면 여백을 두고, 상자의 변이면 딱 맞춘다.
+            let isBoxEdge = !options.padsBoxEdges && longestRun(i, excluding: color) * 2 >= length
+            return isBoxEdge ? steps : max(steps - min(options.padding, steps), 0)
+        }
+
+        /// 바깥이 한 가지 색이 아니면, 바깥 1/3 안에서 처음 나오는 길고 곧은 경계(한 가지 색이 길게 이어지고 바깥 줄과 다른 줄)로 간다.
+        private func lineJump(from edge: Int, inward: Int, _ options: Options) -> Int {
+            let limit = max(count / 3, 1)
+            for steps in 1..<limit {
+                let i = edge + inward * steps, outer = i - inward
+                guard (0..<count).contains(i) else { break }
+                let run = longestRun(i)
+                guard run * 2 >= length else { continue }
+                // 바깥 줄과 대부분 다르면 경계다.
+                var differing = 0
+                for t in stride(from: 0, to: length, by: max(length / 200, 1)) where !pixel(i, t).isSimilar(to: pixel(outer, t), tolerance: ContentFitter.tolerance) {
+                    differing += 1
+                }
+                if differing * 2 >= (length + max(length / 200, 1) - 1) / max(length / 200, 1) { return steps }
+            }
+            return 0
+        }
     }
 }

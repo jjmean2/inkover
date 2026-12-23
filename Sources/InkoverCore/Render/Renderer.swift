@@ -199,12 +199,12 @@ public final class Renderer {
     }
 
     /// 대충 잡은 영역을 내용에 맞춘다. `composite` 면 주석까지 포함한 결과를 기준으로 한다.
-    public func fit(_ rect: CGRect, state: EditState, composite: Bool,
-                    padding: CGFloat = 0, minimum: CGFloat = 0) -> CGRect? {
+    /// 결과는 언제나 `rect` 안쪽이다. 더 맞출 곳이 없으면 nil
+    public func fit(_ rect: CGRect, state: EditState, composite: Bool, padding: CGFloat = 0, padsBoxEdges: Bool = false) -> CGRect? {
         let area = composite ? canvasRect(for: state) : sourceRect(for: state)
         guard !area.isEmpty, let image = composite ? exportContent(state) : source(for: state).image.cropping(to: area) else { return nil }
         return ContentFitter.fit(rect.offsetBy(dx: -area.minX, dy: -area.minY), in: image, colorSpace: colorSpace, scale: scale,
-                                 padding: padding, minimum: minimum)?
+                                 padding: padding, padsBoxEdges: padsBoxEdges)?
             .offsetBy(dx: area.minX, dy: area.minY)
     }
 

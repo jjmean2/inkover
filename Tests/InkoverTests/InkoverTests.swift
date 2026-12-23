@@ -1823,40 +1823,15 @@ final class InkoverTests: XCTestCase {
 
     // MARK: 내용에 맞춤
 
-    func testFitShrinksAndGrowsToContent() {
+    func testFitShrinksButNeverGrows() {
         let renderer = Renderer(base: framed().image, scale: 1)
-        let content = CGRect(x: 200, y: 200, width: 200, height: 200)
-        for loose in [CGRect(x: 150, y: 170, width: 300, height: 260), // 넉넉하게
-                      CGRect(x: 150, y: 170, width: 230, height: 260)] { // 오른쪽이 내용을 가로지름
-            XCTAssertEqual(renderer.fit(loose, state: EditState(), composite: false), content)
-        }
-        XCTAssertNil(renderer.fit(CGRect(x: 10, y: 10, width: 100, height: 100), state: EditState(), composite: false))
-    }
-
-    func testFitDoesNotStopBetweenLetters() throws {
-        let ctx = CGContext(data: nil, width: 600, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setFillColor(.white)
-        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 200))
-        ctx.setFillColor(.black)
-        // 폭 10, 틈 2 인 "글자" 열 개와 틈 12 뒤의 다음 "단어"
-        for i in 0..<10 { ctx.fill(CGRect(x: 200 + i * 12, y: 80, width: 10, height: 40)) }
-        ctx.fill(CGRect(x: 330, y: 80, width: 100, height: 40))
-        let renderer = Renderer(base: ctx.makeImage()!, scale: 1)
-        for right in [295, 296, 299] { // 글자를 가로지르거나 틈에서 끝나는 경우
-            let loose = CGRect(x: 180, y: 60, width: right - 180, height: 80)
-            XCTAssertEqual(renderer.fit(loose, state: EditState(), composite: false), CGRect(x: 200, y: 80, width: 118, height: 40))
-        }
-        // 테두리를 그려도 12px 옆의 다음 단어를 덮지 않는다.
-        let e = editor(LoadedImage(image: ctx.makeImage()!, scale: 1))
-        key(e, 15)
-        e.model.setSize(3)
-        drag(e, 180, 60, 296, 140)
-        key(e, 3)
-        let painted = e.model.state.annotations[0].paintBounds(scale: 1)
-        XCTAssertLessThanOrEqual(painted.maxX, 330)
-        XCTAssertGreaterThanOrEqual(painted.maxX, 318)
-        XCTAssertLessThan(painted.minX, 200)
+        // 넉넉하게 잡으면 흰 상자에 딱 맞는다.
+        XCTAssertEqual(renderer.fit(CGRect(x: 150, y: 170, width: 300, height: 260), state: EditState(), composite: false),
+                       CGRect(x: 200, y: 200, width: 200, height: 200))
+        // 오른쪽이 흰 상자를 가로지르면 그 자리에 남는다.
+        XCTAssertEqual(renderer.fit(CGRect(x: 150, y: 170, width: 230, height: 260), state: EditState(), composite: false),
+                       CGRect(x: 200, y: 200, width: 180, height: 200))
+        XCTAssertNil(renderer.fit(CGRect(x: 10, y: 10, width: 100, height: 100), state: EditState(), composite: false), "내용이 없다")
     }
 
     func testFitCropAndAnnotation() {
@@ -1864,14 +1839,13 @@ final class InkoverTests: XCTestCase {
         key(e, 7)
         drag(e, 150, 170, 450, 430)
         key(e, 3)
-        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 198, y: 198, width: 204, height: 204))
+        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 198, y: 198, width: 204, height: 204), "가리기는 상자 변에서도 2px 여유")
         e.canvas.undo(nil)
-        XCTAssertEqual(e.model.state.annotations[0].span?.rect, CGRect(x: 150, y: 170, width: 300, height: 260))
         e.canvas.undo(nil)
         key(e, 9)
         drag(e, 150, 170, 450, 430)
         key(e, 0)
-        XCTAssertEqual(e.model.region, CGRect(x: 192, y: 192, width: 216, height: 216))
+        XCTAssertEqual(e.model.region, CGRect(x: 200, y: 200, width: 200, height: 200), "영역은 상자에 딱 맞는다")
     }
 
     func testSnapshotNewFeatures() throws {

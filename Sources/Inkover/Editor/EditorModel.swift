@@ -427,16 +427,15 @@ final class EditorModel: ObservableObject {
     func fitToContent() -> Bool {
         guard canFit else { return false }
         if let region {
-            guard let r = renderer.fit(region, state: state, composite: true, padding: 8 * scale) else { return false }
+            guard let r = renderer.fit(region, state: state, composite: true, padding: 6 * scale) else { return false }
             self.region = r.integral.intersection(visibleRect)
             return true
         }
         guard let a = selected, let span = a.span else { return false }
-        // 테두리는 내용에 닿지 않게, 가리기는 글자 가장자리까지 덮이게 여유를 둔다.
+        // 테두리는 내용에 닿지 않게, 가리기는 글자 가장자리까지 덮이게 상자의 변에서도 여유를 둔다.
         let stroke = a.kind == .rectangle ? a.style.lineWidth(scale: scale) : 0
         let padding = stroke > 0 ? stroke + 4 * scale : 2 * scale
-        guard let r = renderer.fit(span.rect, state: state, composite: false, padding: padding, minimum: stroke)
-        else { return false }
+        guard let r = renderer.fit(span.rect, state: state, composite: false, padding: padding, padsBoxEdges: true) else { return false }
         let box = r.insetBy(dx: stroke / 2, dy: stroke / 2)
         changeSelected {
             $0.span = Span(box)
