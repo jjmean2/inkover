@@ -7,6 +7,8 @@ struct Pointer {
     var shift = false
     var command = false
     var option = false
+    /// ⌃: 끄는 동안 잠깐 스냅을 끈다.
+    var control = false
     var clicks = 1
 }
 

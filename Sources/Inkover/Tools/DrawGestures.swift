@@ -10,7 +10,7 @@ func startDrawing(_ kind: Annotation.Kind, _ p: Pointer, in host: GestureHost) -
     var p = p
     var guides: [SnapGuide] = []
     if kind != .text, kind != .ruler, kind != .freehand {
-        let snap = snapper.snap(point: p.point)
+        let snap = snapper.snap(point: p.point, enabled: !p.control)
         p.point = snap.point
         guides = snap.guides
     }
@@ -72,7 +72,7 @@ final class CreateGesture: Gesture {
             guides = []
         } else if kind != .magnifier {
             // 돋보기는 끌어서 반지름을 정하므로 끝점을 붙이지 않는다.
-            let snap = snapper.snap(point: to)
+            let snap = snapper.snap(point: to, enabled: !p.control)
             to = snap.point
             guides = snap.guides
         }

@@ -350,7 +350,8 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     private func pointer(_ event: NSEvent) -> Pointer {
         Pointer(point: imagePoint(event), shift: event.modifierFlags.contains(.shift),
                 command: event.modifierFlags.contains(.command),
-                option: event.modifierFlags.contains(.option), clicks: event.clickCount)
+                option: event.modifierFlags.contains(.option), control: event.modifierFlags.contains(.control),
+                clicks: event.clickCount)
     }
 
     // MARK: 키보드

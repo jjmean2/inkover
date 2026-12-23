@@ -4,6 +4,8 @@ import SwiftUI
 /// 위 줄은 도구와 명령, 아래 줄은 지금 도구나 선택한 주석의 속성
 struct ToolbarView: View {
     @ObservedObject var model: EditorModel
+    /// 모든 창이 함께 쓰는 스냅 설정. 메뉴로 바꿔도 바로 반영된다.
+    @AppStorage(Snapper.enabledKey) private var snaps = true
     let choose: (Tool) -> Void
     let chooseCover: (Annotation.Kind) -> Void
     let copyAverageColor: () -> Void
@@ -17,6 +19,16 @@ struct ToolbarView: View {
         VStack(spacing: 4) {
             HStack(spacing: 10) {
                 HStack(spacing: 2) { ForEach(tools, id: \.self, content: toolButton) }
+                Divider().frame(height: 20)
+                Button { snaps.toggle() } label: {
+                    Image(systemName: "align.horizontal.center")
+                        .frame(width: 28, height: 26)
+                        .foregroundStyle(snaps ? Color.white : Color.primary)
+                        .background(snaps ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .help(snaps ? "다른 주석에 맞추기 켜짐 (⌘;). 끄는 동안 ⌃ 를 누르면 잠깐 꺼진다" : "다른 주석에 맞추기 꺼짐 (⌘;)")
+                .accessibilityLabel("다른 주석에 맞추기")
                 Spacer(minLength: 8)
                 if model.region != nil {
                     Button("자르기", action: crop).buttonStyle(.bordered).help("영역만 남기기 (↩)")
@@ -163,7 +175,8 @@ private struct PropertyBar: View {
     @ViewBuilder
     private func regionInfo(_ region: CGRect) -> some View {
         if let inspector = model.inspector {
-            if let (ratio, text, background) = inspector.contrast(in: region) {
+            // 한 가지 색뿐이면 비교할 글자가 없으므로 보이지 않는다.
+            if let (ratio, text, background) = inspector.contrast(in: region), ratio >= 1.1 {
                 Text("대비 \(String(format: "%.1f", (ratio * 10).rounded(.down) / 10)):1 \(ratio >= 7 ? "AAA" : ratio >= 4.5 ? "AA" : ratio >= 3 ? "큰 글자만 AA" : "미달")")
                     .fixedSize()
                     .padding(.horizontal, 6).padding(.vertical, 2)

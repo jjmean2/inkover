@@ -54,15 +54,17 @@ struct Snapper {
         return best
     }
 
-    /// 상자를 통째로 옮길 때
-    func snap(moving box: CGRect) -> (offset: CGPoint, guides: [SnapGuide]) {
+    /// 상자를 통째로 옮길 때. `enabled` 가 false 면(⌃ 를 누르고 있으면) 붙이지 않는다.
+    func snap(moving box: CGRect, enabled: Bool = true) -> (offset: CGPoint, guides: [SnapGuide]) {
+        guard enabled else { return (.zero, []) }
         let x = nearest([box.minX, box.midX, box.maxX], xs, vertical: true)
         let y = nearest([box.minY, box.midY, box.maxY], ys, vertical: false)
         return (CGPoint(x: x.shift, y: y.shift), [x.guide, y.guide].compactMap { $0 })
     }
 
     /// 한 점(변, 모서리, 선의 끝)을 끌 때. `x`, `y` 가 false 면 그 방향으로는 붙이지 않는다.
-    func snap(point p: CGPoint, x: Bool = true, y: Bool = true) -> (point: CGPoint, guides: [SnapGuide]) {
+    func snap(point p: CGPoint, x: Bool = true, y: Bool = true, enabled: Bool = true) -> (point: CGPoint, guides: [SnapGuide]) {
+        guard enabled else { return (p, []) }
         let none: (shift: CGFloat, guide: SnapGuide?) = (0, nil)
         let sx = x ? nearest([p.x], xs, vertical: true) : none
         let sy = y ? nearest([p.y], ys, vertical: false) : none

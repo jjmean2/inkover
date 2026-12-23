@@ -38,7 +38,7 @@ final class MoveGesture: Gesture {
         var d = CGPoint(x: p.point.x - from.x, y: p.point.y - from.y)
         let box = originals.map { $0.bounds(scale: model.scale) }.reduce(CGRect.null) { $0.union($1) }
         if let snapper, !box.isNull {
-            let snap = snapper.snap(moving: box.offsetBy(dx: d.x, dy: d.y))
+            let snap = snapper.snap(moving: box.offsetBy(dx: d.x, dy: d.y), enabled: !p.control)
             d = CGPoint(x: d.x + snap.offset.x, y: d.y + snap.offset.y)
             guides = snap.guides
         }
@@ -93,12 +93,12 @@ final class HandleGesture: Gesture {
         // 상자의 변과 모서리는 다른 주석에 붙인다. 비율을 지키는 중에는 붙이면 비율이 깨지므로 붙이지 않는다.
         switch handle.role {
         case .box(let x, let y) where !(keepsRatio && handle.anchor != nil) && original.kind != .text:
-            let snap = snapper.snap(point: q, x: x != nil, y: y != nil)
+            let snap = snapper.snap(point: q, x: x != nil, y: y != nil, enabled: !p.control)
             q = snap.point
             guides = snap.guides
         case .start where !keepsRatio, .end where !keepsRatio:
             // 화살표와 선의 끝도 붙는다. 자는 방향이 정해져 있어 그 방향으로만 움직인다.
-            let snap = snapper.snap(point: q)
+            let snap = snapper.snap(point: q, enabled: !p.control)
             q = snap.point
             guides = snap.guides
         default:

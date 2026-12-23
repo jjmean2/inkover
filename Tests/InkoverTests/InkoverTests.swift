@@ -1185,6 +1185,20 @@ final class InkoverTests: XCTestCase {
         mouse(e, .leftMouseUp, 102, 148)
     }
 
+    func testControlTurnsSnappingOffWhileDragging() {
+        let e = editor(framed(), snapping: true)
+        key(e, 15)
+        drag(e, 100, 100, 200, 150)
+        key(e, 53)
+        drag(e, 204, 153, 297, 304, flags: .control)
+        XCTAssertEqual(e.model.state.annotations[1].span, Span(CGPoint(x: 204, y: 153), CGPoint(x: 297, y: 304)))
+        key(e, 9)
+        drag(e, 250, 153, 250, 156, flags: .control) // 위 변을 잡아 3pt 옮긴다
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minY, 156)
+        drag(e, 250, 156, 250, 152)
+        XCTAssertEqual(e.model.state.annotations[1].span?.rect.minY, 150, "⌃ 를 떼면 다시 붙는다")
+    }
+
     func testRegionCreationSnaps() {
         let e = editor(framed(), snapping: true)
         key(e, 15)

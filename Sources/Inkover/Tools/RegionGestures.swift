@@ -47,14 +47,14 @@ final class EditRegionGesture: Gesture {
         let d = CGPoint(x: p.point.x - from.x, y: p.point.y - from.y)
         switch part {
         case .inside:
-            let snap = snapper.snap(moving: original.offsetBy(dx: d.x, dy: d.y))
+            let snap = snapper.snap(moving: original.offsetBy(dx: d.x, dy: d.y), enabled: !p.control)
             guides = snap.guides
             model.moveRegion(original, dx: d.x + snap.offset.x, dy: d.y + snap.offset.y)
         case .edge(let x, let y):
             var s = Span(original)
             var corner = CGPoint(x: x == .start ? s.start.x : s.end.x, y: y == .start ? s.start.y : s.end.y)
             corner = CGPoint(x: corner.x + d.x, y: corner.y + d.y)
-            let snap = snapper.snap(point: corner, x: x != nil, y: y != nil)
+            let snap = snapper.snap(point: corner, x: x != nil, y: y != nil, enabled: !p.control)
             guides = snap.guides
             if x == .start { s.start.x = snap.point.x } else if x == .end { s.end.x = snap.point.x }
             if y == .start { s.start.y = snap.point.y } else if y == .end { s.end.y = snap.point.y }
@@ -77,11 +77,11 @@ final class RegionGesture: Gesture {
     private let model: EditorModel
     private let from: CGPoint
 
-    init(_ model: EditorModel, from p: CGPoint, snapReach: CGFloat = 0) {
+    init(_ model: EditorModel, from p: CGPoint, snapReach: CGFloat = 0, snaps: Bool = true) {
         self.model = model
         snapper = Snapper(model, excluding: [], threshold: snapReach)
         let r = model.visibleRect
-        let start = snapper.snap(point: p)
+        let start = snapper.snap(point: p, enabled: snaps)
         from = CGPoint(x: min(max(start.point.x, r.minX), r.maxX), y: min(max(start.point.y, r.minY), r.maxY))
         guides = start.guides
     }
@@ -92,7 +92,7 @@ final class RegionGesture: Gesture {
             to = constrain(to, from: from, kind: .rectangle)
             guides = []
         } else {
-            let snap = snapper.snap(point: to)
+            let snap = snapper.snap(point: to, enabled: !p.control)
             to = snap.point
             guides = snap.guides
         }

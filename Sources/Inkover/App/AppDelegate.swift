@@ -256,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
             .separator(),
             item("배경 (K)", #selector(CanvasView.toggleBackdrop(_:)), ""),
-            item("다른 주석에 맞추기", #selector(toggleSnapping(_:)), ""),
+            item("다른 주석에 맞추기", #selector(toggleSnapping(_:)), ";"),
             item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main
