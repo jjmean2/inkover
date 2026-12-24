@@ -27,7 +27,7 @@ struct ToolbarView: View {
                         .background(snaps ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
-                .help(snaps ? "다른 주석에 맞추기 켜짐 (⌘;). 끄는 동안 ⌃ 를 누르면 잠깐 꺼진다" : "다른 주석에 맞추기 꺼짐 (⌘;)")
+                .help(snaps ? "다른 주석에 맞추기 켜짐 (⌘;). 내용물 경계는 ⇧⌘; 로 따로 켜고 끈다. 끄는 동안 ⌃ 를 누르면 잠깐 꺼진다" : "다른 주석에 맞추기 꺼짐 (⌘;)")
                 .accessibilityLabel("다른 주석에 맞추기")
                 Spacer(minLength: 8)
                 if model.region != nil {

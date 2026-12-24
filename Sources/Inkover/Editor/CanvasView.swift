@@ -228,7 +228,10 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             ctx.strokeLineSegments(between: line)
             ctx.setStrokeColor((g.isCenter ? NSColor.systemTeal : NSColor.systemPink).cgColor)
             ctx.setLineWidth(screenLength(1.5))
+            // 스크린샷 속 내용물의 경계에 붙으면 점선
+            ctx.setLineDash(phase: 0, lengths: g.isContent ? [screenLength(5), screenLength(3)] : [])
             ctx.strokeLineSegments(between: line)
+            ctx.setLineDash(phase: 0, lengths: [])
         }
     }
 

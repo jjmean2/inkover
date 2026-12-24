@@ -156,6 +156,43 @@ final class ContentFitTests: XCTestCase {
         XCTAssertEqual(r.fit(CGRect(x: 60, y: 60, width: 680, height: 450), state: EditState(), composite: false, padding: 12), list)
     }
 
+    // MARK: 내용물 경계
+
+    func testFindsLongStraightEdgesButNotText() throws {
+        let (r, window, _, card) = window()
+        let edges = try XCTUnwrap(r.contentEdges(for: EditState()))
+        let xs = Set(edges.vertical.map(\.position)), ys = Set(edges.horizontal.map(\.position))
+        // 창의 바깥 테두리, 카드의 변, 제목 막대 아래 구분선
+        XCTAssertTrue(xs.isSuperset(of: [window.minX, window.maxX, card.minX, card.maxX]), "\(xs.sorted())")
+        XCTAssertTrue(ys.isSuperset(of: [window.minY, window.maxY, card.minY, card.maxY, 108, 109]), "\(ys.sorted())")
+        // 글자 획(높이 10)은 경계가 아니다.
+        XCTAssertFalse(edges.vertical.contains { (400...620).contains($0.position) && $0.range.overlaps(150...160) })
+        // 사진 배경은 경계가 너무 많아 버린다.
+        let photo = Screen(width: 300, height: 200).renderer
+        XCTAssertEqual(try XCTUnwrap(photo.contentEdges(for: EditState())).vertical.count, 0)
+    }
+
+    /// INKOVER_SNAPSHOT 에 폴더를 주면 찾은 경계를 그린 그림을 남긴다.
+    func testSnapshotContentEdges() throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
+        let (r, _, _, _) = window()
+        let edges = try XCTUnwrap(r.contentEdges(for: EditState()))
+        let image = r.base
+        let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.55))
+        ctx.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let h = CGFloat(image.height)
+        ctx.setLineWidth(2)
+        ctx.setStrokeColor(CGColor(srgbRed: 0.9, green: 0.1, blue: 0.4, alpha: 1))
+        for s in edges.vertical { ctx.strokeLineSegments(between: [CGPoint(x: s.position, y: h - s.range.lowerBound), CGPoint(x: s.position, y: h - s.range.upperBound)]) }
+        ctx.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.6, blue: 0.9, alpha: 1))
+        for s in edges.horizontal { ctx.strokeLineSegments(between: [CGPoint(x: s.range.lowerBound, y: h - s.position), CGPoint(x: s.range.upperBound, y: h - s.position)]) }
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("content-edges.png"))
+    }
+
     func testBusyPhotoIsLeftAlone() {
         let s = Screen(width: 400, height: 300)
         XCTAssertNil(fit(s.renderer, CGRect(x: 50, y: 50, width: 300, height: 200)))

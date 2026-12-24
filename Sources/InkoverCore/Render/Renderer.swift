@@ -66,6 +66,8 @@ public final class Renderer {
         /// CGRect 는 macOS 15 부터 Hashable 이라 문자열을 키로 쓴다.
         var backgrounds: [String: CGColor] = [:]
         var inspected: (covers: [Annotation], area: CGRect, inspector: Inspector, image: CGImage)?
+        /// 내용물 경계. 검사 결과가 바뀌면 다시 만든다.
+        var edges: (covers: [Annotation], area: CGRect, edges: ContentEdges)?
         var rect: CGRect { CGRect(x: 0, y: 0, width: image.width, height: image.height) }
 
         init(image: CGImage, effects: PixelEffects) {
@@ -159,6 +161,16 @@ public final class Renderer {
     /// 간격과 색을 읽을 그림. 잘라내고 가린 결과에서 읽어 감춘 내용이 새지 않게 한다. 다른 주석은 빼고 본다.
     public func inspector(for state: EditState) -> Inspector? {
         inspected(state)?.inspector
+    }
+
+    /// 스크린샷 속의 길고 곧은 경계선. 자르고 가린 결과에서 찾으므로 가린 곳의 경계는 없다.
+    public func contentEdges(for state: EditState) -> ContentEdges? {
+        guard let inspected = inspected(state) else { return nil }
+        let source = source(for: state)
+        if let edges = source.edges, edges.covers == inspected.covers, edges.area == inspected.area { return edges.edges }
+        let edges = ContentEdges.detect(inspected.inspector.bitmap, area: inspected.area, scale: scale)
+        source.edges = (inspected.covers, inspected.area, edges)
+        return edges
     }
 
     /// 자르고 가린 원본. 돋보기도 이것을 확대해야 가린 내용이 드러나지 않는다.

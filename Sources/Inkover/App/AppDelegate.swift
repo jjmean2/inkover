@@ -165,6 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         editors.forEach { $0.canvas.needsDisplay = true }
     }
 
+    @objc func toggleContentSnapping(_ sender: Any?) {
+        UserDefaults.standard.set(!Snapper.snapsToContent, forKey: Snapper.contentKey)
+    }
+
     @objc func toggleSnapping(_ sender: Any?) {
         let enabled = UserDefaults.standard.object(forKey: Snapper.enabledKey) as? Bool ?? true
         UserDefaults.standard.set(!enabled, forKey: Snapper.enabledKey)
@@ -173,6 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLoginItem(_:)) { item.state = loginItem.isEnabled ? .on : .off }
         if item.action == #selector(toggleRecentWork(_:)) { item.state = RecentWork.isEnabled ? .on : .off }
+        if item.action == #selector(toggleContentSnapping(_:)) {
+            item.state = Snapper.snapsToContent ? .on : .off
+            // 전체 스냅이 꺼져 있으면 고를 수 없다.
+            return Snapper.isEnabled
+        }
         if item.action == #selector(toggleSnapping(_:)) {
             item.state = UserDefaults.standard.object(forKey: Snapper.enabledKey) as? Bool ?? true ? .on : .off
         }
@@ -257,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             .separator(),
             item("배경 (K)", #selector(CanvasView.toggleBackdrop(_:)), ""),
             item("다른 주석에 맞추기", #selector(toggleSnapping(_:)), ";"),
+            item("내용물 경계에 맞추기", #selector(toggleContentSnapping(_:)), ";", [.command, .shift]),
             item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main

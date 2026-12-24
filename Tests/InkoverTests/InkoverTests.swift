@@ -37,7 +37,10 @@ final class InkoverTests: XCTestCase {
         _ = NSApplication.shared
         // 대부분의 테스트는 픽셀 단위로 위치를 확인하므로 스냅을 끈다.
         UserDefaults.standard.set(snapping, forKey: Snapper.enabledKey)
-        addTeardownBlock { UserDefaults.standard.removeObject(forKey: Snapper.enabledKey) }
+        addTeardownBlock {
+            UserDefaults.standard.removeObject(forKey: Snapper.enabledKey)
+            UserDefaults.standard.removeObject(forKey: Snapper.contentKey)
+        }
         let editor = EditorWindowController(image: image ?? sample(), title: "test")
         let board = NSPasteboard(name: .init("inkover-test-\(UUID().uuidString)"))
         editor.canvas.pasteboard = board
@@ -1197,6 +1200,62 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(e.model.state.annotations[1].span?.rect.minY, 156)
         drag(e, 250, 156, 250, 152)
         XCTAssertEqual(e.model.state.annotations[1].span?.rect.minY, 150, "⌃ 를 떼면 다시 붙는다")
+    }
+
+    /// 연한 회색 바탕에 흰 카드가 있는 화면
+    private func cardScreen() -> LoadedImage {
+        let ctx = CGContext(data: nil, width: 800, height: 500, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0.94, green: 0.94, blue: 0.95, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 500))
+        ctx.setFillColor(.white)
+        // 왼쪽 위 원점으로 (300, 120) 에서 300×200
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 300, y: 180, width: 300, height: 200), cornerWidth: 10, cornerHeight: 10, transform: nil))
+        ctx.fillPath()
+        ctx.setFillColor(CGColor(gray: 0.15, alpha: 1))
+        for i in 0..<12 { ctx.fill(CGRect(x: 330 + i * 18, y: 320, width: 12, height: 14)) }
+        return LoadedImage(image: ctx.makeImage()!, scale: 1)
+    }
+
+    func testSnapsToContentEdges() throws {
+        let e = editor(cardScreen(), snapping: true)
+        key(e, 15)
+        // 카드 왼쪽 변(300) 근처에서 시작해 카드 위 변(120) 근처까지
+        mouse(e, .leftMouseDown, 296, 260)
+        mouse(e, .leftMouseDragged, 420, 123)
+        let guides = try XCTUnwrap(e.canvas.currentGuides)
+        XCTAssertTrue(guides.contains { $0.isContent && !$0.vertical && $0.position == 120 }, "\(guides)")
+        mouse(e, .leftMouseUp, 420, 123)
+        XCTAssertEqual(e.model.state.annotations[0].span, Span(CGPoint(x: 300, y: 260), CGPoint(x: 420, y: 120)))
+        // 경우마다 새 창에서 카드 오른쪽 변(600)으로 시험한다. 앞서 그린 주석에 붙지 않게 한다.
+        func startX(from x: CGFloat, y: CGFloat, content: Bool = true) -> CGFloat? {
+            let f = editor(cardScreen(), snapping: true)
+            UserDefaults.standard.set(content, forKey: Snapper.contentKey)
+            key(f, 15)
+            drag(f, x, y, x + 60, y + 40)
+            return f.model.state.annotations.first?.span?.start.x
+        }
+        XCTAssertEqual(startX(from: 596, y: 200), 600)
+        XCTAssertEqual(startX(from: 596, y: 450), 596, "카드가 걸쳐 있지 않은 높이에서는 붙지 않는다")
+        XCTAssertEqual(startX(from: 596, y: 200, content: false), 596, "내용물 경계만 끌 수 있다")
+    }
+
+    func testSnapshotContentSnap() throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
+        let e = editor(cardScreen(), snapping: true)
+        key(e, 15)
+        drag(e, 120, 60, 260, 140)
+        key(e, 53)
+        // 카드 왼쪽 위 모서리에 화살표 끝을 붙이는 중
+        key(e, 0)
+        mouse(e, .leftMouseDown, 200, 250)
+        mouse(e, .leftMouseDragged, 303, 123)
+        settle()
+        let view = e.window!.contentView!
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("content-snap.png"))
+        mouse(e, .leftMouseUp, 303, 123)
     }
 
     func testRegionCreationSnaps() {
