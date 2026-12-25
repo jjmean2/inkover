@@ -501,7 +501,7 @@ final class InkoverTests: XCTestCase {
     func testGroupEditsAreOneUndoStep() {
         let e = threeBoxes()
         let before = e.model.state
-        e.canvas.selectAll(nil)
+        e.canvas.selectAllAnnotations(nil)
         XCTAssertEqual(e.model.selection.count, 3)
         drag(e, 70, 70, 80, 90)
         XCTAssertEqual(e.model.selection.count, 3)
@@ -1692,7 +1692,7 @@ final class InkoverTests: XCTestCase {
 
     func testHandleInGroupChangesOnlyItsAnnotation() {
         let e = threeBoxes()
-        e.canvas.selectAll(nil)
+        e.canvas.selectAllAnnotations(nil)
         let before = e.model.state.annotations
         drag(e, 190, 90, 200, 120) // 두 번째 상자의 모서리
         XCTAssertEqual(e.model.state.annotations[1].span?.rect, CGRect(x: 300, y: 100, width: 100, height: 140))
@@ -1849,7 +1849,7 @@ final class InkoverTests: XCTestCase {
         key(n, 17); mouse(n, .leftMouseDown, 100, 320)
         (n.window!.firstResponder as! NSTextView).insertText("텍스트 손잡이", replacementRange: NSRange(location: NSNotFound, length: 0))
         n.canvas.commitText()
-        n.canvas.selectAll(nil)
+        n.canvas.selectAllAnnotations(nil)
         try snap(n, "handles.png")
 
         let m = editor()
@@ -1921,7 +1921,7 @@ final class InkoverTests: XCTestCase {
         settle()
         key(e, 15); drag(e, 20, 85, 300, 135); key(e, 3)
         key(e, 7); drag(e, 20, 170, 120, 200)
-        e.canvas.selectAll(nil)
+        e.canvas.selectAllAnnotations(nil)
         try snap(e, "expanded-multi.png")
         key(e, 53); key(e, 9); settle(); drag(e, 560, 160, 5, 5); key(e, 3)
         try snap(e, "fit-crop.png")

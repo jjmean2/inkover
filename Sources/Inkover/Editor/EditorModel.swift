@@ -216,6 +216,13 @@ final class EditorModel: ObservableObject {
         return Set(state.annotations.filter { $0.touches(visible, scale: scale) }.map(\.id))
     }
 
+    /// 작업 영역 전체를 영역으로 고른다.
+    func selectWholeRegion() {
+        tool = .select
+        selection = []
+        region = visibleRect
+    }
+
     func selectAll() {
         tool = .select
         selection = Set(state.annotations.filter { $0.paintBounds(scale: scale).intersects(visibleRect) }.map(\.id))

@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        // 단축키를 바꾸면 메뉴를 다시 만들어 바로 반영한다.
+        NotificationCenter.default.addObserver(forName: ShortcutStore.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { NSApp.mainMenu = self?.makeMainMenu() }
+        }
         hotKey = HotKey(keyCode: kVK_ANSI_A, modifiers: controlKey | shiftKey | cmdKey) { [weak self] in
             self?.openClipboard(nil)
         }
@@ -165,6 +169,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         editors.forEach { $0.canvas.needsDisplay = true }
     }
 
+    private var shortcutWindow: NSWindowController?
+
+    @objc func showShortcutSettings(_ sender: Any?) {
+        if shortcutWindow == nil { shortcutWindow = ShortcutSettingsWindow() }
+        NSApp.setActivationPolicy(.regular)
+        shortcutWindow?.showWindow(nil)
+        shortcutWindow?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc func toggleContentSnapping(_ sender: Any?) {
         UserDefaults.standard.set(!Snapper.snapsToContent, forKey: Snapper.contentKey)
     }
@@ -207,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         recent.delegate = self
         menu.addItem(withTitle: "최근 작업", action: nil, keyEquivalent: "").submenu = recent
         menu.addItem(.separator())
+        menu.addItem(withTitle: "단축키 설정…", action: #selector(showShortcutSettings(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "로그인 시 자동 시작", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Inkover 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
@@ -214,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// 편집 명령은 대상 없이 보내 응답 체인(글자 입력창 → 캔버스 → 창)이 처리하게 한다.
-    private func makeMainMenu() -> NSMenu {
+    func makeMainMenu() -> NSMenu {
         let main = NSMenu()
         func submenu(_ title: String, _ items: [NSMenuItem]) {
             let menu = NSMenu(title: title)
@@ -228,8 +243,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item.keyEquivalentModifierMask = flags
             return item
         }
+        /// 사용자가 정한 단축키를 붙인다. ⌘ 나 ⌃ 가 없는 단축키는 글자 입력과 겹치므로 메뉴에 넣지 않고 캔버스가 받는다.
+        func command(_ c: AppCommand) -> NSMenuItem {
+            let item = NSMenuItem(title: c.title, action: c.action, keyEquivalent: "")
+            if let shortcut = ShortcutStore.shared.shortcut(for: c), shortcut.isMenuKey {
+                item.keyEquivalent = shortcut.keyEquivalent
+                item.keyEquivalentModifierMask = shortcut.flags
+            }
+            return item
+        }
+        let workflows = NSMenuItem(title: "워크플로우", action: nil, keyEquivalent: "")
+        workflows.submenu = NSMenu(title: "워크플로우")
+        for c in AppCommand.allCases where c.isWorkflow { workflows.submenu?.addItem(command(c)) }
         submenu("Inkover", [
             item("Inkover 정보", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            item("단축키 설정…", #selector(showShortcutSettings(_:)), ","),
             .separator(),
             item("Inkover 가리기", #selector(NSApplication.hide(_:)), "h"),
             item("Inkover 종료", #selector(NSApplication.terminate(_:)), "q"),
@@ -249,14 +278,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("복사", #selector(NSText.copy(_:)), "c"),
             item("붙여넣기", #selector(NSText.paste(_:)), "v"),
             item("옆에 붙이기", #selector(CanvasView.pasteBeside(_:)), "v", [.command, .option]),
-            item("전체 선택", #selector(NSText.selectAll(_:)), "a"),
+            command(.selectWholeRegion),
+            command(.selectAllAnnotations),
             item("복제", #selector(CanvasView.duplicate(_:)), "d"),
             .separator(),
             item("자르기 되돌리기", #selector(CanvasView.resetCrop(_:)), ""),
-            item("병합", #selector(CanvasView.rasterize(_:)), "r", [.command, .shift]),
+            command(.rasterize),
             .separator(),
-            item("시계 방향으로 회전", #selector(CanvasView.rotateClockwise(_:)), "r"),
-            item("반시계 방향으로 회전", #selector(CanvasView.rotateCounterclockwise(_:)), "l"),
+            command(.rotateClockwise),
+            command(.rotateCounterclockwise),
+            .separator(),
+            workflows,
         ])
         submenu("보기", [
             item("확대", #selector(CanvasView.zoomIn(_:)), "="),
@@ -265,8 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("창에 맞추기", #selector(CanvasView.fitToWindow(_:)), "9"),
             .separator(),
             item("배경 (K)", #selector(CanvasView.toggleBackdrop(_:)), ""),
-            item("다른 주석에 맞추기", #selector(toggleSnapping(_:)), ";"),
-            item("내용물 경계에 맞추기", #selector(toggleContentSnapping(_:)), ";", [.command, .shift]),
+            command(.toggleSnapping),
+            command(.toggleContentSnapping),
             item("선택 상자 표시", #selector(toggleSelectionBox(_:)), ""),
         ])
         return main

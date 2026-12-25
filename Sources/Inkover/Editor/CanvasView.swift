@@ -362,6 +362,12 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
     override func keyDown(with event: NSEvent) {
         // 자를 켠 채 누르고 있으면 같은 키가 되풀이해서 온다.
         if held?.code == event.keyCode { return }
+        // 사용자가 정한 단축키 중 메뉴에 넣지 않은 것(⌘·⌃ 없는 조합)은 여기서 받는다.
+        if gesture == nil, let shortcut = Shortcut(event: event), !shortcut.isMenuKey, let command = ShortcutStore.shared.command(for: shortcut) {
+            // 캔버스에서부터 응답 체인을 따라가고, 앱이 처리하는 명령(스냅 켜고 끄기)은 앱에 보낸다.
+            if !tryToPerform(command.action, with: self) { NSApp.sendAction(command.action, to: nil, from: self) }
+            return
+        }
         let flags = event.modifierFlags
         guard !flags.contains(.control), gesture == nil,
               let command = KeyMap.command(for: event.keyCode, KeyContext(
@@ -458,7 +464,38 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
         window?.makeFirstResponder(self)
     }
 
-    override func selectAll(_ sender: Any?) { model.selectAll() }
+    /// 영역 전체 선택. 이어서 A 로 맞추고 ↩ 로 자를 수 있다.
+    override func selectAll(_ sender: Any?) {
+        commitText()
+        model.selectWholeRegion()
+    }
+
+    @objc func selectAllAnnotations(_ sender: Any?) {
+        commitText()
+        model.selectAll()
+    }
+
+    /// 워크플로우: 이미지 전체를 영역으로 잡고 안쪽 경계에 맞춘 뒤 자른다.
+    @objc func fitAndCropWhole(_ sender: Any?) { _ = runFitAndCrop() }
+
+    /// 워크플로우: 위 동작 뒤에 결과 이미지를 복사한다.
+    @objc func fitCropAndCopyWhole(_ sender: Any?) {
+        if runFitAndCrop() { copy(nil) }
+    }
+
+    /// 맞출 경계를 찾지 못하면 아무것도 하지 않고 false
+    private func runFitAndCrop() -> Bool {
+        commitText()
+        model.selectWholeRegion()
+        guard model.fitToContent() else {
+            model.region = nil
+            NSSound.beep()
+            return false
+        }
+        model.cropToRegion()
+        window?.makeFirstResponder(self)
+        return true
+    }
 
     @objc func duplicate(_ sender: Any?) {
         commitText()

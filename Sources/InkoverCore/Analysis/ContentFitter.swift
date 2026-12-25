@@ -54,6 +54,8 @@ enum ContentFitter {
     struct Options {
         /// 지나갈 수 있는 테두리의 두께
         let thinLine: Int
+        /// 이만큼 길게 이어지면 글자가 아니라 상자의 변으로 본다.
+        let boxEdge: Int
         /// 줄의 양 끝에 걸친 둥근 모서리나 세로 테두리는 무시한다.
         let endAllowance: Int
         let padding: Int
@@ -64,6 +66,7 @@ enum ContentFitter {
             self.padsBoxEdges = padsBoxEdges
             self.step = step
             thinLine = max(Int((3 * scale).rounded()), 2)
+            boxEdge = max(Int((40 * scale).rounded()), 16)
             endAllowance = max(Int((14 * scale).rounded()), 4)
             self.padding = padding
         }
@@ -123,7 +126,9 @@ enum ContentFitter {
             }
             guard (0..<count).contains(i) else { return steps }
             // 글자처럼 흩어진 내용이면 여백을 두고, 상자의 변이면 딱 맞춘다.
-            let isBoxEdge = !options.padsBoxEdges && longestRun(i, excluding: color) * 2 >= length
+            // 이미지 전체에서 맞출 때는 상자가 줄 길이의 절반에 못 미칠 수 있어 절대 길이도 본다.
+            let edge = longestRun(i, excluding: color)
+            let isBoxEdge = !options.padsBoxEdges && (edge * 2 >= length || edge >= options.boxEdge)
             return isBoxEdge ? steps : max(steps - min(options.padding, steps), 0)
         }
 
