@@ -393,6 +393,7 @@ final class CanvasView: NSView, NSTextViewDelegate, GestureHost {
             else { model.tool = .select }
         case .crop: cropToRegion()
         case .fit: fitToContent()
+        case .unfit: if !model.unfitRegion() { NSSound.beep() }
         case .delete: model.deleteSelection()
         case .move(let dx, let dy): model.moveSelection(dx: dx * model.scale, dy: dy * model.scale)
         case .resize(let step): model.setSize(model.style.size + step)

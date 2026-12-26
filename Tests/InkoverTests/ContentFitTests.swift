@@ -193,6 +193,52 @@ final class ContentFitTests: XCTestCase {
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("content-edges.png"))
     }
 
+    // MARK: 사각형으로 함께 맞추기
+
+    /// 카드 하나를 목표로 대충 잡았는데, 아래에 글자 줄, 오른쪽에 세로 구분선, 왼쪽에 작은 아이콘이 함께 들어온 화면
+    private func crowdedCard() -> (Renderer, card: CGRect, selection: CGRect) {
+        let s = Screen(width: 700, height: 500, background: 0.94)
+        let card = CGRect(x: 200, y: 150, width: 300, height: 180)
+        s.fill(card, gray: 1, radius: 8)
+        s.text(CGRect(x: 230, y: 190, width: 200, height: 10), gray: 0.1)
+        s.text(CGRect(x: 230, y: 215, width: 160, height: 10), gray: 0.1)
+        s.text(CGRect(x: 210, y: 360, width: 190, height: 9), gray: 0.3)
+        s.fill(CGRect(x: 540, y: 0, width: 1, height: 500), gray: 0.8)
+        s.fill(CGRect(x: 160, y: 200, width: 18, height: 18), gray: 0.35, radius: 4)
+        return (s.renderer, card, CGRect(x: 150, y: 100, width: 420, height: 290))
+    }
+
+    func testCrowdedSurroundingsStillFitTheWholeCard() throws {
+        let (r, card, selection) = crowdedCard()
+        XCTAssertEqual(fit(r, selection), card)
+    }
+
+    /// INKOVER_SNAPSHOT 에 폴더를 주면 처음 영역(파랑)과 맞춘 결과(빨강)를 그린다.
+    func testSnapshotCrowdedCard() throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
+        let (r, _, selection) = crowdedCard()
+        var steps: [CGRect] = []
+        var current = selection
+        while let next = fit(r, current), steps.count < 3 { steps.append(next); current = next }
+        let image = r.base, h = CGFloat(image.height)
+        let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height) }
+        ctx.setLineWidth(2)
+        ctx.setLineDash(phase: 0, lengths: [6, 4])
+        ctx.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.4, blue: 1, alpha: 1))
+        ctx.stroke(flip(selection))
+        ctx.setLineDash(phase: 0, lengths: [])
+        for (i, step) in steps.enumerated() {
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: CGFloat(i) * 0.35, blue: 0.1, alpha: 1))
+            ctx.stroke(flip(step).insetBy(dx: 1, dy: 1))
+        }
+        let name = ProcessInfo.processInfo.environment["SNAP_NAME"] ?? "crowded-card.png"
+        try NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+    }
+
     func testBusyPhotoIsLeftAlone() {
         let s = Screen(width: 400, height: 300)
         XCTAssertNil(fit(s.renderer, CGRect(x: 50, y: 50, width: 300, height: 200)))

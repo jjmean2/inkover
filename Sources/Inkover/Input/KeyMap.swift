@@ -16,6 +16,8 @@ enum RulerAxis: CaseIterable {
 /// 키보드로 내리는 명령
 enum KeyCommand: Equatable {
     case cancel, crop, fit, delete
+    /// ⇧A: 영역을 맞추기 전으로
+    case unfit
     /// 선택한 주석을 포인트 단위로 옮긴다.
     case move(CGFloat, CGFloat)
     case resize(CGFloat)
@@ -94,7 +96,7 @@ enum KeyMap {
         if let (dx, dy) = arrow(code) { return .moveRegion(dx * c.step, dy * c.step) }
         switch code {
         case 36, 76: return .crop // ↩
-        case 0: return .fit // A
+        case 0: return c.shift ? .unfit : .fit // A, ⇧A
         case 8: return .copyAverageColor // C
         case 51, 117: return .choose(.draw(.erase)) // ⌫
         case 33: return .growRegion(-c.step) // [

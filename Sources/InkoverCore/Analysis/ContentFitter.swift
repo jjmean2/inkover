@@ -24,12 +24,32 @@ enum ContentFitter {
     /// 걷어 낸 만큼까지만 두므로 처음 영역을 넘지 않는다.
     static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
                     padding: CGFloat, padsBoxEdges: Bool = false) -> CGRect? {
+        // 먼저 네 변을 함께 평가해 그럴듯한 사각형을 찾는다. 없을 때만 변을 따로 옮기는 방식으로 넘어간다.
+        if let r = rectangle(rect, in: image, colorSpace: colorSpace, scale: scale, padding: padding, padsBoxEdges: padsBoxEdges) {
+            return r
+        }
         for step in Step.allCases {
             if let r = fit(rect, in: image, colorSpace: colorSpace, scale: scale, padding: padding, padsBoxEdges: padsBoxEdges, step: step) {
                 return r
             }
         }
         return nil
+    }
+
+    /// 사각형 엔진의 결과에 여백을 더한다. 바깥이 비어서 고른 변(글자)에만, `padsBoxEdges` 면 모든 변에 둔다.
+    /// 여백은 처음 영역을 넘지 않는다.
+    static func rectangle(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
+                          padding: CGFloat, padsBoxEdges: Bool) -> CGRect? {
+        let start = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !start.isNull, let cropped = image.cropping(to: start), let bitmap = Bitmap(cropped, colorSpace: colorSpace),
+              let found = RectangleFitter(bitmap, scale: scale)?.best() else { return nil }
+        let pad = Int(padding.rounded()), box = found.rect
+        func amount(_ open: Bool, _ room: Int) -> Int { open || padsBoxEdges ? min(pad, room) : 0 }
+        let left = box.left - amount(found.open.left, box.left), top = box.top - amount(found.open.top, box.top)
+        let right = box.right + amount(found.open.right, bitmap.width - box.right)
+        let bottom = box.bottom + amount(found.open.bottom, bitmap.height - box.bottom)
+        let result = CGRect(x: start.minX + CGFloat(left), y: start.minY + CGFloat(top), width: CGFloat(right - left), height: CGFloat(bottom - top))
+        return result == start ? nil : result
     }
 
     static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,

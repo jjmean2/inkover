@@ -430,12 +430,18 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// 영역을 맞출 때마다 이전 영역을 쌓아 ⇧A 로 되돌린다. 영역을 손으로 바꾸면 무효가 된다.
+    private var regionHistory: [(before: CGRect, after: CGRect)] = []
+
     /// 맞출 내용을 찾지 못하면 false
     func fitToContent() -> Bool {
         guard canFit else { return false }
         if let region {
             guard let r = renderer.fit(region, state: state, composite: true, padding: 6 * scale) else { return false }
-            self.region = r.integral.intersection(visibleRect)
+            let fitted = r.integral.intersection(visibleRect)
+            if regionHistory.last?.after != region { regionHistory = [] }
+            regionHistory.append((region, fitted))
+            self.region = fitted
             return true
         }
         guard let a = selected, let span = a.span else { return false }
@@ -449,6 +455,27 @@ final class EditorModel: ObservableObject {
             $0.isClipped = false
         }
         return true
+    }
+
+    /// ⇧A: 바로 이전 맞춤 전의 영역으로 돌아간다.
+    func unfitRegion() -> Bool {
+        guard let region, let last = regionHistory.last, last.after == region else { return false }
+        regionHistory.removeLast()
+        self.region = last.before
+        return true
+    }
+
+    /// 영역의 한 변만 안쪽의 다음 경계로 옮긴다. ⌥ 와 함께면 그 변을 옮기기 전으로 되돌린다.
+    func fitRegionSide(_ side: Renderer.Side, inward: Bool) -> Bool {
+        guard let region else { return false }
+        if inward {
+            guard let r = renderer.fitSide(side, of: region, state: state) else { return false }
+            if regionHistory.last?.after != region { regionHistory = [] }
+            regionHistory.append((region, r))
+            self.region = r
+            return true
+        }
+        return unfitRegion()
     }
 
     // MARK: 내보내기

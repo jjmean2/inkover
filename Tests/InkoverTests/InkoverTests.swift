@@ -1240,6 +1240,27 @@ final class InkoverTests: XCTestCase {
         XCTAssertEqual(startX(from: 596, y: 200, content: false), 596, "내용물 경계만 끌 수 있다")
     }
 
+    func testUnfitAndSideClick() throws {
+        // 카드는 왼쪽 위 원점으로 (300, 120) 에서 300×200
+        let card = CGRect(x: 300, y: 120, width: 300, height: 200)
+        let e = editor(cardScreen())
+        key(e, 9)
+        drag(e, 250, 80, 680, 400)
+        let rough = try XCTUnwrap(e.model.region)
+        key(e, 0)
+        XCTAssertEqual(e.model.region, card)
+        key(e, 0, flags: .shift)
+        XCTAssertEqual(e.model.region, rough, "⇧A 는 맞추기 전으로")
+        key(e, 0, flags: .shift)
+        XCTAssertEqual(e.model.region, rough, "더 돌아갈 곳이 없으면 그대로")
+        // 위·왼쪽·오른쪽은 카드에 맞고 아래만 남은 영역에서 아래 변을 누르면 아래 변만 맞는다.
+        e.model.setRegion(CGRect(x: 300, y: 120, width: 300, height: 260))
+        drag(e, 450, 380, 450, 380)
+        XCTAssertEqual(e.model.region, card)
+        drag(e, 450, 320, 450, 320, flags: .option)
+        XCTAssertEqual(e.model.region, CGRect(x: 300, y: 120, width: 300, height: 260), "⌥ 와 함께 누르면 되돌린다")
+    }
+
     func testSnapshotContentSnap() throws {
         guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
         let e = editor(cardScreen(), snapping: true)

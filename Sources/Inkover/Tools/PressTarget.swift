@@ -29,7 +29,9 @@ func pressTarget(at p: Pointer, in host: GestureHost) -> PressTarget {
     // 다른 도구를 쓰는 중에도 ⌘ 를 누르면 선택 도구처럼 동작한다.
     guard !p.command, case .draw(let kind) = model.tool else {
         // 영역이 있으면 그 안의 주석보다 영역을 먼저 잡는다.
-        if !p.shift, !p.option, let region = model.region, let part = RegionPart(of: region, at: p.point, reach: host.screenLength(8)) {
+        // ⌥ 는 주석 복제에 쓰므로 영역 안쪽에서는 비켜 주고, 변에서는 한 변 되돌리기로 받는다.
+        if !p.shift, let region = model.region, let part = RegionPart(of: region, at: p.point, reach: host.screenLength(8)),
+           !(p.option && part == .inside) {
             return .region(part)
         }
         guard let a = model.hit(p.point) else { return p.shift ? .marquee : .newRegion }
@@ -49,7 +51,11 @@ func startGesture(_ p: Pointer, in host: GestureHost) -> Gesture? {
     func annotation(_ id: Annotation.ID) -> Annotation { model.state[id]! }
     // 화면에서 6pt 안쪽이면 다른 주석에 붙는다.
     let reach = host.screenLength(6)
-    if case .region(let part) = target, let region = model.region { return EditRegionGesture(model, region, part, from: p.point, snapReach: reach) }
+    if case .region(let part) = target, let region = model.region {
+        let gesture = EditRegionGesture(model, region, part, from: p.point, snapReach: reach)
+        gesture.option = p.option
+        return gesture
+    }
     if case .handle = target {} else { model.region = nil }
     switch target {
     case .handle(let id, let handle):

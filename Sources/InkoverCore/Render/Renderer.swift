@@ -211,6 +211,25 @@ public final class Renderer {
     }
 
     /// 대충 잡은 영역을 내용에 맞춘다. `composite` 면 주석까지 포함한 결과를 기준으로 한다.
+    public enum Side { case top, left, bottom, right }
+
+    /// 영역의 한 변만 안쪽의 다음 경계로 옮긴다. 다른 변은 그대로다. 옮길 곳이 없으면 nil
+    public func fitSide(_ side: Side, of rect: CGRect, state: EditState) -> CGRect? {
+        let area = canvasRect(for: state)
+        let start = rect.integral.intersection(area)
+        guard !start.isNull, let image = exportContent(state),
+              let cropped = image.cropping(to: start.offsetBy(dx: -area.minX, dy: -area.minY)),
+              let bitmap = Bitmap(cropped, colorSpace: colorSpace), let fitter = RectangleFitter(bitmap, scale: scale) else { return nil }
+        let mapped: RectangleFitter.Side = side == .top ? .top : side == .left ? .left : side == .bottom ? .bottom : .right
+        guard let p = fitter.nextPosition(mapped).map(CGFloat.init) else { return nil }
+        switch side {
+        case .top: return CGRect(x: start.minX, y: start.minY + p, width: start.width, height: start.height - p)
+        case .left: return CGRect(x: start.minX + p, y: start.minY, width: start.width - p, height: start.height)
+        case .bottom: return CGRect(x: start.minX, y: start.minY, width: start.width, height: p)
+        case .right: return CGRect(x: start.minX, y: start.minY, width: p, height: start.height)
+        }
+    }
+
     /// 결과는 언제나 `rect` 안쪽이다. 더 맞출 곳이 없으면 nil
     public func fit(_ rect: CGRect, state: EditState, composite: Bool, padding: CGFloat = 0, padsBoxEdges: Bool = false) -> CGRect? {
         let area = composite ? canvasRect(for: state) : sourceRect(for: state)

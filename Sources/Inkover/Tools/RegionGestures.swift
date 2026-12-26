@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import InkoverCore
 
 /// 영역에서 마우스로 잡은 부분
@@ -31,6 +31,8 @@ final class EditRegionGesture: Gesture {
     /// 움직이지 않고 떼면 영역 대신 고를 주석
     private let underneath: Annotation?
     private var hasMoved = false
+    /// 누를 때 ⌥ 를 눌렀는지
+    var option = false
 
     init(_ model: EditorModel, _ region: CGRect, _ part: RegionPart, from p: CGPoint, snapReach: CGFloat = 0) {
         self.model = model
@@ -64,6 +66,12 @@ final class EditRegionGesture: Gesture {
 
     func end() {
         guides = []
+        // 변을 움직이지 않고 누르기만 하면 그 변만 다음 경계로 맞춘다. ⌥ 와 함께면 되돌린다.
+        if !hasMoved, case .edge(let x, let y) = part, (x == nil) != (y == nil) {
+            let side: Renderer.Side = x == .start ? .left : x == .end ? .right : y == .start ? .top : .bottom
+            if !model.fitRegionSide(side, inward: !option) { NSSound.beep() }
+            return
+        }
         guard !hasMoved, part == .inside else { return }
         model.region = nil
         if let underneath { model.select(underneath) }
