@@ -37,19 +37,24 @@ enum ContentFitter {
     }
 
     /// 사각형 엔진의 결과에 여백을 더한다. 바깥이 비어서 고른 변(글자)에만, `padsBoxEdges` 면 모든 변에 둔다.
-    /// 여백은 처음 영역을 넘지 않는다.
+    /// 여백은 처음 영역을 넘지 않는다. 바깥 겹부터 보되, 여백을 더하면 처음 영역과 같아지는 겹(방금 맞춘 결과에
+    /// 다시 맞춘 것)은 건너뛰고 그 안의 다음 겹으로 간다.
     static func rectangle(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,
                           padding: CGFloat, padsBoxEdges: Bool) -> CGRect? {
         let start = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !start.isNull, let cropped = image.cropping(to: start), let bitmap = Bitmap(cropped, colorSpace: colorSpace),
-              let found = RectangleFitter(bitmap, scale: scale)?.best() else { return nil }
-        let pad = Int(padding.rounded()), box = found.rect
-        func amount(_ open: Bool, _ room: Int) -> Int { open || padsBoxEdges ? min(pad, room) : 0 }
-        let left = box.left - amount(found.open.left, box.left), top = box.top - amount(found.open.top, box.top)
-        let right = box.right + amount(found.open.right, bitmap.width - box.right)
-        let bottom = box.bottom + amount(found.open.bottom, bitmap.height - box.bottom)
-        let result = CGRect(x: start.minX + CGFloat(left), y: start.minY + CGFloat(top), width: CGFloat(right - left), height: CGFloat(bottom - top))
-        return result == start ? nil : result
+              let fitter = RectangleFitter(bitmap, scale: scale) else { return nil }
+        let pad = Int(padding.rounded())
+        for found in fitter.ranked() {
+            let box = found.rect
+            func amount(_ open: Bool, _ room: Int) -> Int { open || padsBoxEdges ? min(pad, room) : 0 }
+            let left = box.left - amount(found.open.left, box.left), top = box.top - amount(found.open.top, box.top)
+            let right = box.right + amount(found.open.right, bitmap.width - box.right)
+            let bottom = box.bottom + amount(found.open.bottom, bitmap.height - box.bottom)
+            guard max(left, top, bitmap.width - right, bitmap.height - bottom) > 0 else { continue }
+            return CGRect(x: start.minX + CGFloat(left), y: start.minY + CGFloat(top), width: CGFloat(right - left), height: CGFloat(bottom - top))
+        }
+        return nil
     }
 
     static func fit(_ rect: CGRect, in image: CGImage, colorSpace: CGColorSpace, scale: CGFloat,

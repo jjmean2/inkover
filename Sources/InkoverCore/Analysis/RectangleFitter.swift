@@ -3,25 +3,23 @@ import CoreGraphics
 /// 네 변을 따로 옮기지 않고, 영역 안에서 "진짜 사각형"으로 보이는 조합을 함께 고른다.
 ///
 /// 변마다 후보 경계를 모은다. 길고 곧은 경계선, 내용이 시작하는 줄, 처음 영역의 변이다.
-/// 조합마다 각 변에 점수를 준다. 나머지 두 변 사이 전체에 걸쳐 경계가 이어지거나(카드의 변),
-/// 변 바깥이 영역 끝까지 비어 있으면(글 문단) 높다. 서로 다른 물체의 변을 섞으면 경계가 끝까지 이어지지 않아 낮다.
-/// 네 변이 모두 기준을 넘는 조합 중 합계가 가장 높은 것을 고르고, 비기면 큰 쪽을 고른다.
+/// 조합마다 각 변이 그럴듯한지 본다. 나머지 두 변 사이에서 경계가 거의 끊김 없이 이어지거나(카드의 변),
+/// 변 바깥이 영역 끝까지 비어 있으면(여백을 걷어 낸 변) 그럴듯하다. 처음 영역의 변을 그대로 둔 것도 받아 준다.
+/// 그럴듯한 사각형을 "바깥 겹부터" 늘어놓는다. 처음 영역의 변을 그대로 둔 개수가 적은 것, 그다음 큰 것이 먼저다.
+/// 그래서 첫 `A` 는 배경과 내용 사이의 가장 바깥 경계에, 다시 누르면 그 안의 다음 겹에 맞는다.
 struct RectangleFitter {
     private let bitmap: Bitmap
     private let w: Int, h: Int
     private let background: Bitmap.Pixel
     private let minimumLine: Int
     private let corner: Int
+    /// 바깥을 가로질러도 봐 주는 가는 선의 두께
+    private let thin: Int
 
     /// 경계로 볼 색 차이 (ContentEdges 와 같다)
     private static let difference = 4
-    /// 변 하나가 이 점수를 넘어야 사각형으로 본다.
-    static let passing: CGFloat = 0.6
-    /// 처음 영역의 변을 그대로 둘 때의 점수. 바깥을 볼 수 없으므로 중간 값이다.
-    static let keepScore: CGFloat = 0.7
-    /// 바깥이 비어서 고른 변의 점수. 경계선이 끝까지 이어진 변(1)보다 낮게 해서, 둘레의 것까지 다 감싼 큰 사각형보다
-    /// 경계가 뚜렷한 카드를 고르게 한다.
-    static let openScore: CGFloat = 0.8
+    /// 경계가 나머지 두 변 사이에서 이 비율 넘게 끊김 없이 이어져야 변으로 본다.
+    static let edgeRatio: CGFloat = 0.9
     /// 변마다 경계선 후보를 이만큼만 둔다.
     private static let perSide = 10
 
@@ -33,6 +31,7 @@ struct RectangleFitter {
         background = bitmap.borderColor(PixelBox(CGRect(x: 0, y: 0, width: w, height: h))).color
         minimumLine = max(Int((24 * scale).rounded()), 8)
         corner = max(Int((14 * scale).rounded()), 4)
+        thin = max(Int((2 * scale).rounded()), 2)
     }
 
     /// 한 변의 후보. `position` 은 사각형의 변이 놓일 픽셀 경계(0...길이)다.
@@ -43,7 +42,10 @@ struct RectangleFitter {
         /// 경계가 끊기지 않고 이어진 구간들. 다른 축을 따라 [시작, 끝) 이다.
         let runs: [(Int, Int)]
         /// 변 바깥(영역 끝까지) 띠에서 배경이 아닌 칸 수의 누적. 다른 축을 따라 센다.
+        /// 처음 영역의 변이면 그 변의 줄에서 배경이 아닌 칸 수의 누적이다.
         let outside: [Int32]
+        /// 바깥 띠에 내용이 있는 칸(다른 축 위치) 수의 누적
+        let touched: [Int]
     }
 
     struct Result {
@@ -55,45 +57,48 @@ struct RectangleFitter {
     private func isContent(_ x: Int, _ y: Int) -> Bool { !bitmap[x, y].isSimilar(to: background, tolerance: ContentFitter.tolerance) }
     private func differs(_ a: Bitmap.Pixel, _ b: Bitmap.Pixel) -> Bool { !a.isSimilar(to: b, tolerance: Self.difference) }
 
-    /// 가장 그럴듯한 사각형. 처음 영역 그대로이거나 찾지 못하면 nil
-    func best() -> Result? {
+    /// 가장 바깥 겹의 사각형. 처음 영역 그대로이거나 찾지 못하면 nil
+    func best() -> Result? { ranked().first }
+
+    /// 그럴듯한 사각형들. 바깥 겹부터: 처음 영역의 변을 그대로 둔 개수가 적은 것, 그다음 넓은 것이 먼저다.
+    /// 처음 영역 그대로인 것은 뺀다.
+    func ranked() -> [Result] {
         let rows = candidates(horizontal: true), columns = candidates(horizontal: false)
         let tops = rows.top, bottoms = rows.bottom, lefts = columns.top, rights = columns.bottom
-        var best: (score: CGFloat, area: Int, result: Result)?
+        var found: [(kept: Int, area: Int, result: Result)] = []
         let minimum = 4
         for t in tops {
             for b in bottoms where b.position - t.position >= minimum {
                 for l in lefts {
                     for r in rights where r.position - l.position >= minimum {
                         if t.isKept, b.isKept, l.isKept, r.isKept { continue }
-                        let st = score(t, from: l.position, to: r.position), sb = score(b, from: l.position, to: r.position)
-                        guard st.value >= Self.passing, sb.value >= Self.passing else { continue }
-                        let sl = score(l, from: t.position, to: b.position), sr = score(r, from: t.position, to: b.position)
-                        guard sl.value >= Self.passing, sr.value >= Self.passing else { continue }
-                        let total = st.value + sb.value + sl.value + sr.value
+                        let jt = judge(t, from: l.position, to: r.position), jb = judge(b, from: l.position, to: r.position)
+                        guard jt.valid, jb.valid else { continue }
+                        let jl = judge(l, from: t.position, to: b.position), jr = judge(r, from: t.position, to: b.position)
+                        guard jl.valid, jr.valid else { continue }
+                        let kept = [t, b, l, r].filter(\.isKept).count
                         let area = (b.position - t.position) * (r.position - l.position)
-                        if let current = best, total < current.score - 0.05 || (total < current.score + 0.05 && area <= current.area) { continue }
                         let rect = PixelBox(CGRect(x: l.position, y: t.position, width: r.position - l.position, height: b.position - t.position))
-                        best = (total, area, Result(rect: rect, open: (st.open, sl.open, sb.open, sr.open)))
+                        found.append((kept, area, Result(rect: rect, open: (jt.open, jl.open, jb.open, jr.open))))
                     }
                 }
             }
         }
-        return best?.result
+        return found.sorted { $0.kept != $1.kept ? $0.kept < $1.kept : $0.area > $1.area }.map(\.result)
     }
 
-    /// 변 하나의 점수와, 그 점수가 "바깥이 비어서"인지
-    private func score(_ c: Candidate, from start: Int, to end: Int) -> (value: CGFloat, open: Bool) {
-        if c.isKept { return (Self.keepScore, false) }
+    /// 변 하나가 그럴듯한지와, 그것이 "바깥이 비어서"인지
+    /// 처음 영역의 변은 그 줄에 내용이 걸쳐 있을 때만 받아 준다. 비어 있으면 더 안쪽으로 줄일 수 있다.
+    private func judge(_ c: Candidate, from start: Int, to end: Int) -> (valid: Bool, open: Bool) {
+        if c.isKept { return (c.outside[end] > c.outside[start], false) }
         let inset = min(corner, (end - start) / 10)
         let s = start + inset, e = end - inset
         // 글자 줄의 아랫선처럼 띄엄띄엄 이어진 것은 경계가 아니다. 가장 길게 이어진 구간의 비율을 본다.
         let longest = c.runs.map { max(0, min($0.1, e) - max($0.0, s)) }.max() ?? 0
-        let edge = e > s ? CGFloat(longest) / CGFloat(e - s) : 0
-        let filled = CGFloat(c.outside[end] - c.outside[start])
-        // 바깥 띠가 완전히 비어 있어야 열린 변이다. 몇 칸이라도 있으면 내용을 잘라 낸 것이다.
-        let open: CGFloat = filled == 0 ? Self.openScore : 0
-        return edge >= open ? (edge, false) : (open, true)
+        if e > s, CGFloat(longest) >= Self.edgeRatio * CGFloat(e - s) { return (true, false) }
+        // 바깥 띠가 비어 있어야 열린 변이다. 내용을 잘라 낸 것이 아니어야 한다.
+        // 다만 가는 선(구분선)이 바깥을 가로질러 지나가는 것은 봐 준다.
+        return (c.touched[end] - c.touched[start] <= thin, true)
     }
 
     /// 영역의 변
@@ -106,11 +111,11 @@ struct RectangleFitter {
         let span = horizontal ? w : h
         switch side {
         case .top, .left:
-            return lists.top.filter { !$0.isKept && $0.position > 0 && score($0, from: 0, to: span).value >= Self.passing }
+            return lists.top.filter { !$0.isKept && $0.position > 0 && judge($0, from: 0, to: span).valid }
                 .map(\.position).min()
         case .bottom, .right:
             let end = horizontal ? h : w
-            return lists.bottom.filter { !$0.isKept && $0.position < end && score($0, from: 0, to: span).value >= Self.passing }
+            return lists.bottom.filter { !$0.isKept && $0.position < end && judge($0, from: 0, to: span).valid }
                 .map(\.position).max()
         }
     }
@@ -162,21 +167,29 @@ struct RectangleFitter {
                     line += isFront ? 1 : -1
                 }
                 var outside = [Int32](repeating: 0, count: length + 1)
+                var touched = [Int](repeating: 0, count: length + 1)
                 var runs: [(Int, Int)] = []
                 var start = -1
                 for t in 0...length {
-                    let on = t < length && isEdge(position, t)
+                    // 사각형 안쪽 면이 배경색이면 이웃한 물체의 변이다(카드 사이 간격 너머의 옆 카드). 이 사각형의 변이 아니다.
+                    let on = t < length && isEdge(position, t) && content(isFront ? position : position - 1, t)
                     if on, start < 0 { start = t }
                     if !on, start >= 0 {
                         runs.append((start, t))
                         start = -1
                     }
-                    if t < length { outside[t + 1] = outside[t] + column[t] }
+                    if t < length {
+                        outside[t + 1] = outside[t] + column[t]
+                        touched[t + 1] = touched[t] + (column[t] > 0 ? 1 : 0)
+                    }
                 }
-                result.append(Candidate(position: position, isKept: false, runs: runs, outside: outside))
+                result.append(Candidate(position: position, isKept: false, runs: runs, outside: outside, touched: touched))
             }
-            let none = [Int32](repeating: 0, count: length + 1)
-            return result + [Candidate(position: isFront ? 0 : count, isKept: true, runs: [], outside: none)]
+            // 처음 영역의 변은 바깥 대신 그 변의 줄에 걸친 내용을 센다.
+            let edgeLine = isFront ? 0 : count - 1
+            var onLine = [Int32](repeating: 0, count: length + 1)
+            for t in 0..<length { onLine[t + 1] = onLine[t] + (content(edgeLine, t) ? 1 : 0) }
+            return result + [Candidate(position: isFront ? 0 : count, isKept: true, runs: [], outside: onLine, touched: [])]
         }
         return (build(front, front: true), build(back, front: false))
     }

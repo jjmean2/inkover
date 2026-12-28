@@ -99,7 +99,7 @@ final class ContentFitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(steps.count, 2, "\(steps)")
         // 첫 번째 안쪽 단계는 창 테두리를 벗기고 제목을 포함한다.
         XCTAssertFalse(steps[0].contains(window.origin))
-        XCTAssertTrue(steps[0].contains(title))
+        XCTAssertTrue(steps[0].contains(title), "\(steps)")
     }
 
     func testCardOnFlatBackground() throws {
@@ -208,15 +208,57 @@ final class ContentFitTests: XCTestCase {
         return (s.renderer, card, CGRect(x: 150, y: 100, width: 420, height: 290))
     }
 
-    func testCrowdedSurroundingsStillFitTheWholeCard() throws {
+    func testCrowdedSurroundingsFitOutsideFirstThenTheCard() throws {
         let (r, card, selection) = crowdedCard()
-        XCTAssertEqual(fit(r, selection), card)
+        // 바깥 겹부터: 아이콘·카드·글자·구분선을 모두 감싼 경계, 다시 누르면 카드
+        let outer = try XCTUnwrap(fit(r, selection))
+        XCTAssertEqual(outer, CGRect(x: 154, y: 144, width: 387, height: 231), "\(outer)")
+        var current = outer, steps: [CGRect] = []
+        while let next = fit(r, current), steps.count < 4 { steps.append(next); current = next }
+        XCTAssertTrue(steps.prefix(2).contains(card), "\(steps)")
     }
 
-    /// INKOVER_SNAPSHOT 에 폴더를 주면 처음 영역(파랑)과 맞춘 결과(빨강)를 그린다.
+    /// 흰 바탕에 회색 카드 2×3. 카드마다 주황 그림과 글자 두 줄이 있다.
+    private func cardGrid() -> (Renderer, group: CGRect, cards: [CGRect], selection: CGRect) {
+        let s = Screen(width: 900, height: 600, background: 1)
+        var cards: [CGRect] = []
+        for row in 0..<2 {
+            for column in 0..<3 {
+                let card = CGRect(x: 80 + CGFloat(column) * 250, y: 60 + CGFloat(row) * 250, width: 230, height: 230)
+                s.fill(card, gray: 0.95, radius: 12)
+                s.ctx.setFillColor(CGColor(srgbRed: 0.98, green: 0.55, blue: 0.15, alpha: 1))
+                s.ctx.addPath(CGPath(roundedRect: s.flip(CGRect(x: card.minX + 40, y: card.minY + 25, width: 150, height: 120)),
+                                     cornerWidth: 10, cornerHeight: 10, transform: nil))
+                s.ctx.fillPath()
+                s.text(CGRect(x: card.minX + 20, y: card.minY + 165, width: 180, height: 10), gray: 0.15)
+                s.text(CGRect(x: card.minX + 20, y: card.minY + 190, width: 120, height: 10), gray: 0.4)
+                cards.append(card)
+            }
+        }
+        return (s.renderer, CGRect(x: 80, y: 60, width: 730, height: 480), cards, CGRect(x: 0, y: 0, width: 900, height: 600))
+    }
+
+    func testCardGridFitsTheWholeGroupFirst() throws {
+        let (r, group, cards, selection) = cardGrid()
+        let outer = try XCTUnwrap(fit(r, selection))
+        XCTAssertEqual(outer, group.insetBy(dx: -6, dy: -6), "카드 묶음 + 여백")
+        let card = try XCTUnwrap(fit(r, outer))
+        XCTAssertTrue(cards.contains(card), "다시 누르면 카드 하나: \(card)")
+    }
+
+    /// INKOVER_SNAPSHOT 에 폴더를 주면 처음 영역(파랑)과 맞춘 결과(빨강부터 차례로)를 그린다.
     func testSnapshotCrowdedCard() throws {
-        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
         let (r, _, selection) = crowdedCard()
+        try snapshot(r, selection, name: "crowded-card.png")
+    }
+
+    func testSnapshotCardGrid() throws {
+        let (r, _, _, selection) = cardGrid()
+        try snapshot(r, selection.insetBy(dx: 4, dy: 4), name: "card-grid.png")
+    }
+
+    private func snapshot(_ r: Renderer, _ selection: CGRect, name defaultName: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["INKOVER_SNAPSHOT"] else { throw XCTSkip() }
         var steps: [CGRect] = []
         var current = selection
         while let next = fit(r, current), steps.count < 3 { steps.append(next); current = next }
@@ -234,7 +276,7 @@ final class ContentFitTests: XCTestCase {
             ctx.setStrokeColor(CGColor(srgbRed: 1, green: CGFloat(i) * 0.35, blue: 0.1, alpha: 1))
             ctx.stroke(flip(step).insetBy(dx: 1, dy: 1))
         }
-        let name = ProcessInfo.processInfo.environment["SNAP_NAME"] ?? "crowded-card.png"
+        let name = ProcessInfo.processInfo.environment["SNAP_NAME"].map { "\($0)-\(defaultName)" } ?? defaultName
         try NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
     }
