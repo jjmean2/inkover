@@ -9,7 +9,7 @@ final class ShortcutSettingsWindow: NSWindowController {
                               backing: .buffered, defer: false)
         window.title = "단축키 설정"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ShortcutSettingsView(store: .shared))
+        window.contentView = NSHostingView(rootView: ShortcutSettingsView(store: .shared, recorder: ShortcutRecorder(store: .shared)))
         window.center()
         super.init(window: window)
     }
@@ -17,12 +17,10 @@ final class ShortcutSettingsWindow: NSWindowController {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
 
+@MainActor
 struct ShortcutSettingsView: View {
     @ObservedObject var store: ShortcutStore
-    /// 지금 키를 기다리는 명령
-    @State private var recording: AppCommand?
-    @State private var message: String?
-    @State private var monitor: Any?
+    @ObservedObject var recorder: ShortcutRecorder
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -33,13 +31,13 @@ struct ShortcutSettingsView: View {
             }
             .formStyle(.grouped)
             HStack {
-                Text(message ?? "칸을 누르고 키를 입력하세요. ⌫ 는 지우기, esc 는 취소.")
+                Text(recorder.message ?? "칸을 누르고 키를 입력하세요. ⌫ 는 지우기, esc 는 취소.")
                     .font(.callout)
-                    .foregroundStyle(message == nil ? .secondary : Color.orange)
+                    .foregroundStyle(recorder.message == nil ? .secondary : Color.orange)
                 Spacer()
                 Button("기본값으로") {
                     store.resetAll()
-                    message = nil
+                    recorder.message = nil
                 }
             }
             .padding(.horizontal, 20)
@@ -47,7 +45,7 @@ struct ShortcutSettingsView: View {
         }
         .frame(width: 520, height: 660)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onDisappear(perform: stopRecording)
+        .onDisappear { recorder.stop() }
     }
 
     private func row(_ command: AppCommand) -> some View {
@@ -57,22 +55,35 @@ struct ShortcutSettingsView: View {
                 if let detail = command.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
-            Button { startRecording(command) } label: {
-                Text(recording == command ? "키를 누르세요…" : store.shortcut(for: command)?.label ?? "없음")
+            Button { recorder.start(command) } label: {
+                Text(recorder.recording == command ? "키를 누르세요…" : store.shortcut(for: command)?.label ?? "없음")
                     .frame(minWidth: 110)
-                    .foregroundStyle(recording == command ? Color.accentColor : store.shortcut(for: command) == nil ? .secondary : .primary)
+                    .foregroundStyle(recorder.recording == command ? Color.accentColor : store.shortcut(for: command) == nil ? .secondary : .primary)
             }
             .help("눌러서 단축키 바꾸기")
         }
     }
+}
 
-    private func startRecording(_ command: AppCommand) {
-        stopRecording()
+/// 단축키 칸이 키를 기다리는 상태. SwiftUI 의 @State 를 메서드에서 바꾸면 오래된 Swift 에서
+/// "self is immutable" 로 빌드되지 않아 참조 타입에 둔다.
+@MainActor
+final class ShortcutRecorder: ObservableObject {
+    let store: ShortcutStore
+    /// 지금 키를 기다리는 명령
+    @Published private(set) var recording: AppCommand?
+    @Published var message: String?
+    private var monitor: Any?
+
+    init(store: ShortcutStore) { self.store = store }
+
+    func start(_ command: AppCommand) {
+        stop()
         recording = command
         message = nil
         // 창의 다른 단축키보다 먼저 받아야 하므로 이 앱의 키 입력을 가로챈다.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { handle(event) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
             return nil
         }
     }
@@ -80,10 +91,10 @@ struct ShortcutSettingsView: View {
     private func handle(_ event: NSEvent) {
         guard let command = recording else { return }
         let flags = event.modifierFlags.intersection(Shortcut.relevant)
-        if event.keyCode == 53, flags.isEmpty { return stopRecording() }
+        if event.keyCode == 53, flags.isEmpty { return stop() }
         if event.keyCode == 51, flags.isEmpty {
             store.set(nil, for: command)
-            return stopRecording()
+            return stop()
         }
         guard let shortcut = Shortcut(event: event) else {
             message = "이 키는 쓸 수 없습니다."
@@ -99,12 +110,12 @@ struct ShortcutSettingsView: View {
         case nil:
             store.set(shortcut, for: command)
         }
-        stopRecording(keepMessage: true)
+        stop(keepMessage: true)
     }
 
-    private func stopRecording() { stopRecording(keepMessage: false) }
+    func stop() { stop(keepMessage: false) }
 
-    private func stopRecording(keepMessage: Bool) {
+    private func stop(keepMessage: Bool) {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = nil
